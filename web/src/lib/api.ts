@@ -57,6 +57,7 @@ export interface CaseStudy {
 export interface Source {
   filename: string;
   chunks: number;
+  ocr_pages: number;
   guide_status: "pending" | "ready" | "failed";
   guide_error: string | null;
   summary: string | null;

@@ -36,7 +36,7 @@ from eval.harness.corpus_index import EvalCorpus
 from ui.service import STRATEGY_LABELS, DemoService, NoSourcesError, UploadError
 
 MAX_UPLOAD_MB = 20
-ALLOWED_SUFFIXES = (".pdf", ".docx", ".txt", ".md")
+ALLOWED_SUFFIXES = (".pdf", ".docx", ".txt", ".md", ".png", ".jpg", ".jpeg")
 
 
 def empty_notebook() -> NotebookService:

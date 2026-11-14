@@ -1,7 +1,7 @@
 # Grounded Notebook — Applications of AI Project
 
-**A NotebookLM-style notebook that answers only from your own documents.** Upload PDFs, Word files
-or notes, tick which sources to use, and ask questions. Every claim cites a source, page and
+**A NotebookLM-style notebook that answers only from your own documents.** Upload PDFs, Word files,
+notes, scanned PDFs or phone photos of pages (read by OCR), tick which sources to use, and ask questions. Every claim cites a source, page and
 passage, and when your sources don't contain the answer the notebook **refuses instead of
 guessing**. For each upload, the LLM writes a short guide and five case-study questions (fact,
 comparison, multi-hop, off-topic, not-in-document) that show each behaviour live on *that* file.
@@ -62,6 +62,8 @@ What the table says, honestly:
 | Superscript citations that open the quoted passage inline; evidence list with score-vs-gate bars | Done | `web/src/components/ChatTurn.tsx`, `Evidence.tsx` |
 | "Answer with the LLM" off switch: retrieval only, no API quota | Done | `web/`, `DemoService.ask(generate=False)` |
 | PDF / DOCX / TXT / MD parsing with page numbers | Done | `app/ingestion/parsers.py` |
+| OCR for scanned PDF pages and photos (PNG/JPG): OpenCV clean-up (grayscale, upscale, denoise, adaptive/Otsu binarization, projection-profile deskew) then Tesseract; uploads only | Done | `app/ingestion/ocr.py`, `parsers.py` |
+| OCR clean-up ablation (CER/WER per step on phone photos) | Planned (needs photos) | `eval/ocr_set/` |
 | Recursive chunking (600 chars, 90 overlap) | Done | `app/ingestion/chunker.py` |
 | Dense retrieval — `bge-small-en-v1.5` + FAISS | Done | `app/ingestion/embedder.py`, `app/retrieval/dense.py` |
 | Sparse retrieval — BM25 | Done | `app/retrieval/sparse.py` |
@@ -78,7 +80,7 @@ What the table says, honestly:
 
 ```
             ┌──────────────── ingestion (app/ingestion) ────────────────┐
- file ──▶ parse ──▶ chunk ──▶ embed (BGE) ──▶ FAISS index + BM25 index (per selected sources)
+ file ──▶ parse* ─▶ chunk ──▶ embed (BGE) ──▶ FAISS index + BM25 index (per selected sources)
                                                    │
             ┌───────────── query (app/retrieval, app/pipeline.py) ─────┘
  question ──▶ dense top-20 ─┐
@@ -96,6 +98,9 @@ What the table says, honestly:
                                                          └─ app/generation/guide.py (1 LLM call per upload)
  ui/streamlit_app.py ─▶ ui/service.py DemoService over the 18 benchmark papers
  eval/harness:  golden questions ─▶ same retrieval code ─▶ Recall@k / MRR / nDCG ─▶ eval/results/
+
+ * parse, for a scanned PDF page or a photo (uploads only), goes through app/ingestion/ocr.py:
+   grayscale ─▶ upscale ─▶ denoise ─▶ binarize ─▶ deskew ─▶ Tesseract (LSTM) ─▶ page text
 ```
 
 One brain, three callers: the notebook API, the Streamlit demo and the eval harness all go through
@@ -115,7 +120,8 @@ looked up through the `ChunkStore` protocol.
 │   │   ├── config.py          # all settings (env / .env), incl. chunking + threshold
 │   │   └── corpus.py          # the 18 benchmark arXiv IDs -> titles
 │   ├── ingestion/
-│   │   ├── parsers.py         # PDF/DOCX/TXT/MD -> pages
+│   │   ├── parsers.py         # PDF/DOCX/TXT/MD/PNG/JPG -> pages (OCR opt-in, uploads only)
+│   │   ├── ocr.py             # OpenCV clean-up steps + Tesseract call
 │   │   ├── chunker.py         # recursive character splitter with overlap
 │   │   ├── embedder.py        # sentence-transformers BGE wrapper (normalised vectors)
 │   │   ├── index_builder.py   # FAISS IndexFlatIP build / save / load / search
@@ -182,7 +188,8 @@ looked up through the `ChunkStore` protocol.
 | Layer | Responsibility | Key types / functions |
 |---|---|---|
 | `app/core` | Configuration and the benchmark corpus list | `Settings`, `settings`, `CORPUS` |
-| `app/ingestion` | Turn files into embedded chunks and indexes | `parse_document`, `chunk_pages`, `Embedder`, `build_index`, `ingest_document` |
+| `app/ingestion` | Turn files into embedded chunks and indexes | `parse_document(path, ocr=False)`, `chunk_pages`, `Embedder`, `build_index`, `ingest_document(..., pages=None)` |
+| `app/ingestion/ocr.py` | Clean up a page image and read it with Tesseract; each step is a separate function so the ablation can switch it off | `to_grayscale`, `upscale_if_small`, `denoise`, `binarize_otsu`, `binarize_adaptive`, `estimate_skew`, `deskew`, `clean_up(image, steps)`, `read_text`, `DEFAULT_STEPS`, `OcrUnavailableError` |
 | `app/retrieval` | Rank chunks for a question; decide whether the evidence is good enough | `DenseRetriever`, `SparseRetriever`, `HybridRetriever`, `RerankingRetriever`, `ConfidenceGate` |
 | `app/generation` | Cited answers from the configured LLM (and verify citations); per-upload guides | `generate_answer`, `answer_client`, `guide_client`, `GroqClient`, `GeminiClient`, `assemble`, `Answer`, `SourceGuide` |
 | `app/pipeline.py` | One question end to end | `QueryPipeline.answer() -> AnswerResult` |
@@ -190,7 +197,7 @@ looked up through the `ChunkStore` protocol.
 | `ui/service.py` | Hold a corpus + models, add/remove documents, build retrievers per (strategy, selected sources), run a question | `DemoService.ask(..., sources) -> DemoResult`, `add_document`, `remove_document`, `NoSourcesError` |
 | `ui/streamlit_app.py` | Streamlit page over the 18 papers | Streamlit only, no logic |
 | `api/notebook.py` | Sources in upload order, guides written on a background thread, case studies per source | `NotebookService`, `SourceInfo.case_studies`, `OFF_TOPIC_QUESTION` |
-| `api/main.py` | HTTP wrapper; validates strategy, file type (pdf/docx/txt/md) and size (20 MB) | `create_app(notebook=None)`, `app` |
+| `api/main.py` | HTTP wrapper; validates strategy, file type (pdf/docx/txt/md/png/jpg/jpeg) and size (20 MB) | `create_app(notebook=None)`, `app` |
 | `api/schemas.py` | Turn results into JSON the frontend only has to draw | `QueryRequest`, `QueryResponse`, `SourceOut`, `to_response`, `source_out` |
 | `web/` | Draw the notebook. No answer logic | `Notebook`, `stagesFor`, `ask`, `addSource` (see `web/README.md`) |
 
@@ -200,9 +207,12 @@ looked up through the `ChunkStore` protocol.
 
 1. The API starts with an empty notebook: `NotebookService(DemoService(EvalCorpus.empty()))`.
    Models load lazily on the first upload (~10 s once).
-2. **Add source** — `POST /api/sources` (multipart `file`): written to a temp dir,
-   `DemoService.add_document` parses → chunks (600/90) → embeds it and appends it under a lock,
-   dropping cached retrievers. The response returns at once with `guide_status: "pending"`.
+2. **Add source** — `POST /api/sources` (multipart `file`): written to a temp dir, parsed **once**
+   with OCR on (`parse_document(path, ocr=True)`), then `DemoService.add_document(path, pages)`
+   chunks (600/90) → embeds it and appends it under a lock, dropping cached retrievers. A PDF page
+   with under 20 characters of text is treated as a scan: rendered at 300 DPI and OCR'd (~1 s a
+   page; more than 30 such pages is refused). Images are always OCR'd. `SourceOut.ocr_pages` says
+   how many pages came from OCR, and the Sources panel shows "read by OCR". The response returns at once with `guide_status: "pending"`.
 3. **Guide** — on a background thread, `guide_client().generate_guide` reads the start of the
    document (first 16k characters on Groq, 60k on Gemini) and returns a summary plus fact /
    comparison / multi-hop / not-in-document questions, so case studies come from the opening pages.
@@ -226,7 +236,7 @@ Statuses: `answered`, `refused_by_gate`, `refused_by_model`, `retrieval_only` (L
 means nothing against cosine/BM25/RRF scores.
 
 **Benchmark** (`make eval`): `load_corpus()` ingests `data/papers/*.pdf` (cached in
-`eval/.cache/`), builds the same retrievers, and scores them against the golden set.
+`eval/.cache/`) **with OCR off**, so OCR can never change the measured numbers, builds the same retrievers, and scores them against the golden set.
 
 **Streamlit** (`make demo`): the earlier single-page demo over the 18 papers. The page is
 `ui/streamlit_app.py`, not `ui/app.py`: Streamlit adds `ui/` to the import path, and a file named
@@ -247,7 +257,8 @@ means nothing against cosine/BM25/RRF scores.
 - `SourceGuide` (`app/generation/guide.py`) — `summary, fact_question, comparison_question,
   multi_hop_question, not_in_document_question`. LLM suggestions, **not** verified labels: never
   used for a metric.
-- `SourceInfo` / `GuideState` / `CaseStudy` (`api/notebook.py`) — a source's chunk count, guide
+- `PageContent` (`app/ingestion/parsers.py`) — `page_number, text, ocr` (`ocr` = text came from Tesseract).
+- `SourceInfo` / `GuideState` / `CaseStudy` (`api/notebook.py`) — a source's chunk count, OCR'd page count, guide
   status (`pending | ready | failed`), and its five case studies with the expected behaviour.
 - `QueryResponse` / `SourceOut` (`api/schemas.py`) — the JSON the frontend draws.
 
@@ -268,7 +279,7 @@ Uploaded sources and their guides live in memory and are gone when the API resta
 | `/api/health` | GET | liveness, source and chunk counts |
 | `/api/meta` | GET | model name (no provider), retrievers, gate threshold, max upload size |
 | `/api/sources` | GET | sources in upload order with guide status, summary, case studies |
-| `/api/sources` | POST | multipart `file` (.pdf/.docx/.txt/.md, ≤20 MB) → `SourceOut` (guide pending) |
+| `/api/sources` | POST | multipart `file` (.pdf/.docx/.txt/.md/.png/.jpg/.jpeg, ≤20 MB) → `SourceOut` (guide pending) |
 | `/api/sources/{filename}` | DELETE | remove a source (204; 404 if unknown) |
 | `/api/query` | POST | `{question, strategy="hybrid+rerank", generate=true, sources=[...]}` → `QueryResponse`; 422 if no selected source has text |
 
@@ -288,10 +299,16 @@ borders; status shown by icons and weight, never colour. Replies are typed out c
 ## Dependencies
 
 Runtime: `sentence-transformers`, `faiss-cpu`, `rank-bm25`, `pymupdf`, `python-docx`,
+`opencv-python-headless` and `pytesseract` (OCR),
 `google-genai`, `httpx` (Groq calls), `pydantic-settings`, `structlog`, `streamlit`, `fastapi`,
 `uvicorn`, `python-multipart`. Frontend (`web/package.json`): `next` 16, `react` 19, `tailwindcss` 4,
 `typescript`, `eslint`, `lucide-react` (icons, pinned). Dev: `pytest`, `pytest-asyncio`, `pytest-cov`, `httpx`, `ruff`, `mypy`.
 Managed with `uv` (Python 3.11) and `npm` (Node 22+).
+
+**System dependency: Tesseract** (only needed for scanned PDFs and photos): `brew install tesseract`
+on macOS, `sudo apt-get install tesseract-ocr` on Ubuntu (CI installs it). Without it, text
+uploads work as before; a page that needs OCR is refused with an install hint, and the OCR tests
+skip themselves.
 
 ## Configuration
 
@@ -309,6 +326,7 @@ never hold a secret; the LLM keys stay in the API's `.env`.
 
 ```bash
 uv sync                 # install Python deps
+brew install tesseract  # OCR engine for scanned PDFs / photos (once)
 make api                # notebook API at http://localhost:8000 (docs at /docs)
 make web                # notebook UI at http://localhost:3000 (second terminal)
 

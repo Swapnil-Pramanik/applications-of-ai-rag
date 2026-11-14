@@ -17,7 +17,7 @@ import {
   type Source,
 } from "@/lib/api";
 
-const ACCEPT = ".pdf,.docx,.txt,.md";
+const ACCEPT = ".pdf,.docx,.txt,.md,.png,.jpg,.jpeg";
 const DESKTOP = "(min-width: 1024px)";
 
 /**
@@ -293,7 +293,7 @@ export default function Notebook() {
                 >
                   <Upload size={20} className={uploading ? "animate-pulse" : "text-muted"} />
                   <span className="font-medium">{uploading ? `Adding ${uploading}…` : "Add a source"}</span>
-                  <span className="text-xs text-faint">PDF, DOCX, TXT or MD · or drop it anywhere</span>
+                  <span className="text-xs text-faint">PDF, DOCX, TXT, MD or a photo of a page · or drop it anywhere</span>
                 </button>
                 {uploadError && <p className="mt-3 text-sm">{uploadError}</p>}
               </div>

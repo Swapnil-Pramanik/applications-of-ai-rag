@@ -141,12 +141,14 @@ class SourceOut(BaseModel):
     guide_error: str | None
     summary: str | None
     case_studies: list[CaseStudyOut]
+    ocr_pages: int
 
 
 def source_out(info: SourceInfo) -> SourceOut:
     return SourceOut(
         filename=info.filename,
         chunks=info.chunks,
+        ocr_pages=info.ocr_pages,
         guide_status=info.guide.status,
         guide_error=info.guide.error,
         summary=info.guide.guide.summary if info.guide.guide else None,

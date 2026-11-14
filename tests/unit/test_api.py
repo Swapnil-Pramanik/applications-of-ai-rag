@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
+import cv2
 import pytest
 from fastapi.testclient import TestClient
 
@@ -14,6 +15,7 @@ from app.generation.guide import SourceGuide
 from app.ingestion.embedder import Embedder
 from eval.harness.corpus_index import EvalCorpus
 from tests.unit.test_guide import GUIDE
+from tests.unit.test_ocr import needs_tesseract, text_page
 from tests.unit.test_ui_service import FixedReranker, OnesModel, StubClient
 from ui.service import DemoService
 
@@ -163,3 +165,12 @@ def test_bad_uploads_and_queries_are_rejected(client: TestClient) -> None:
 def test_a_client_supplied_path_is_reduced_to_its_filename(client: TestClient) -> None:
     source = add(client, ("../../evil.txt", b"zebrafish", "text/plain"))
     assert source["filename"] == "evil.txt"
+
+
+@needs_tesseract
+def test_a_photo_of_a_page_is_read_by_ocr(client: TestClient) -> None:
+    ok, png = cv2.imencode(".png", text_page())
+    assert ok
+    source = add(client, ("page.png", png.tobytes(), "image/png"))
+    assert source["ocr_pages"] == 1 and source["chunks"] >= 1
+    assert add(client)["ocr_pages"] == 0  # a text file is not OCR'd

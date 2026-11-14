@@ -24,6 +24,7 @@ from app.core.corpus import title_for
 from app.generation.gemini import GenerationUnavailableError, StructuredClient
 from app.generation.schema import Answer, Citation, Claim
 from app.ingestion.embedder import Embedder
+from app.ingestion.parsers import PageContent, parse_document
 from app.ingestion.pipeline import ingest_document
 from app.pipeline import QueryPipeline
 from app.retrieval.base import RetrievedChunk, Retriever
@@ -93,6 +94,7 @@ class NoSourcesError(ValueError):
 class UploadResult:
     filename: str
     chunks: int
+    ocr_pages: int = 0  # pages whose text was read by OCR
 
 
 @dataclass(frozen=True)
@@ -231,7 +233,7 @@ class DemoService:
             if filename in self._uploaded:
                 self._uploaded.remove(filename)
 
-    def add_document(self, path: Path) -> UploadResult:
+    def add_document(self, path: Path, pages: list[PageContent] | None = None) -> UploadResult:
         """Parse, chunk and embed one file and make it searchable.
 
         In memory only: the upload is gone when the process restarts, and it
@@ -239,11 +241,16 @@ class DemoService:
         change because someone uploaded a PDF during a demo. Raises
         `UploadError` for a duplicate filename or a file with no text, and the
         parser's `UnsupportedFormatError` for an unknown extension.
+
+        Uploads are parsed with OCR on (scanned PDF pages, photos). Pass `pages`
+        if the caller already parsed the file, so OCR does not run twice.
         """
         known = {chunk.source_filename for chunk in self._corpus.chunks}
         if path.name in known:
             raise UploadError(f"{path.name} is already in the corpus")
 
+        if pages is None:
+            pages = parse_document(path, ocr=True)
         start = max((c.vector_id for c in self._corpus.chunks), default=-1) + 1
         result = ingest_document(
             path,
@@ -251,6 +258,7 @@ class DemoService:
             chunk_size=self._corpus.chunk_size,
             chunk_overlap=self._corpus.chunk_overlap,
             start_vector_id=start,
+            pages=pages,
         )
         if not result.chunks:
             raise UploadError(f"no text could be extracted from {path.name}")
@@ -266,7 +274,8 @@ class DemoService:
             # Every retriever indexes the whole corpus, so all are now stale.
             self._retrievers.clear()
             self._uploaded.append(path.name)
-        return UploadResult(filename=path.name, chunks=len(result.chunks))
+        ocr_pages = sum(page.ocr for page in pages)
+        return UploadResult(filename=path.name, chunks=len(result.chunks), ocr_pages=ocr_pages)
 
     def ask(
         self,

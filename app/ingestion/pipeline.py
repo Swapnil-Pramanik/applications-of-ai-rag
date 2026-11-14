@@ -26,7 +26,7 @@ from app.core.config import settings
 from app.ingestion.chunker import chunk_pages
 from app.ingestion.embedder import Embedder, Vector, get_embedder
 from app.ingestion.index_builder import build_index
-from app.ingestion.parsers import parse_document
+from app.ingestion.parsers import PageContent, parse_document
 
 
 @dataclass(frozen=True)
@@ -58,11 +58,17 @@ def ingest_document(
     chunk_size: int = settings.chunk_size,
     chunk_overlap: int = settings.chunk_overlap,
     start_vector_id: int = 0,
+    pages: list[PageContent] | None = None,
 ) -> IngestionResult:
-    """Parse, chunk and embed one file. Does not touch FAISS or Postgres."""
+    """Parse, chunk and embed one file. Does not touch FAISS or Postgres.
+
+    Pass `pages` when the caller already parsed the file (uploads do, so OCR
+    runs once); otherwise it is parsed here with OCR off.
+    """
     embedder = embedder or get_embedder()
 
-    pages = parse_document(path)
+    if pages is None:
+        pages = parse_document(path)
     chunks = chunk_pages(pages, chunk_size=chunk_size, chunk_overlap=chunk_overlap)
     vectors = embedder.embed_documents([chunk.text for chunk in chunks])
 

@@ -58,6 +58,7 @@ export default function SourcesPanel(props: Props) {
                     </div>
                     <div className="text-xs text-faint">
                       {s.chunks} passages
+                      {s.ocr_pages > 0 && " · read by OCR"}
                       {s.guide_status === "pending" && " · reading…"}
                       {s.guide_status === "failed" && " · no guide"}
                     </div>

@@ -45,6 +45,7 @@ class SourceInfo:
     filename: str
     chunks: int
     guide: GuideState = field(default_factory=GuideState)
+    ocr_pages: int = 0
 
     @property
     def case_studies(self) -> list[CaseStudy]:
@@ -93,6 +94,7 @@ class NotebookService:
         # Tests pass `lambda job: job()` to run the guide synchronously.
         self._run = runner
         self._guides: dict[str, GuideState] = {}
+        self._ocr_pages: dict[str, int] = {}
 
     @property
     def chunk_count(self) -> int:
@@ -101,15 +103,22 @@ class NotebookService:
     def sources(self) -> list[SourceInfo]:
         counts = self._demo.chunk_counts()
         return [
-            SourceInfo(name, counts.get(name, 0), self._guides.get(name, GuideState()))
+            SourceInfo(
+                name,
+                counts.get(name, 0),
+                self._guides.get(name, GuideState()),
+                self._ocr_pages.get(name, 0),
+            )
             for name in self._demo.uploaded
         ]
 
     def add_source(self, path: Path) -> UploadResult:
         """Index the file now; write its guide in the background."""
-        result = self._demo.add_document(path)
-        # Read the text before returning: the caller deletes the temp file.
-        text = "\n\n".join(page.text for page in parse_document(path))
+        # Parse once (OCR is the slow part) and reuse the pages for the guide.
+        pages = parse_document(path, ocr=True)
+        result = self._demo.add_document(path, pages=pages)
+        self._ocr_pages[result.filename] = result.ocr_pages
+        text = "\n\n".join(page.text for page in pages)
         state = GuideState()
         self._guides[result.filename] = state
 
@@ -131,6 +140,7 @@ class NotebookService:
     def remove_source(self, filename: str) -> None:
         self._demo.remove_document(filename)
         self._guides.pop(filename, None)
+        self._ocr_pages.pop(filename, None)
 
     def ask(
         self, question: str, strategy: str, *, generate: bool, sources: Collection[str]
