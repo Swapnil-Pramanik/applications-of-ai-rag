@@ -63,7 +63,7 @@ What the table says, honestly:
 | "Answer with the LLM" off switch: retrieval only, no API quota | Done | `web/`, `DemoService.ask(generate=False)` |
 | PDF / DOCX / TXT / MD parsing with page numbers | Done | `app/ingestion/parsers.py` |
 | OCR for scanned PDF pages and photos (PNG/JPG): OpenCV clean-up (grayscale, upscale, denoise, adaptive/Otsu binarization, projection-profile deskew) then Tesseract; uploads only | Done | `app/ingestion/ocr.py`, `parsers.py` |
-| OCR clean-up ablation (CER/WER per step on phone photos) | Planned (needs photos) | `eval/ocr_set/` |
+| OCR clean-up ablation (CER/WER per step, eight arms) | Harness done; results TBD (needs the phone photos, see `eval/ocr_set/README.md`) | `eval/harness/ocr_ablation.py` |
 | Recursive chunking (600 chars, 90 overlap) | Done | `app/ingestion/chunker.py` |
 | Dense retrieval — `bge-small-en-v1.5` + FAISS | Done | `app/ingestion/embedder.py`, `app/retrieval/dense.py` |
 | Sparse retrieval — BM25 | Done | `app/retrieval/sparse.py` |
@@ -161,6 +161,7 @@ looked up through the `ChunkStore` protocol.
 │   │   ├── questions.jsonl    # 60 verified Q/A with verbatim supporting spans
 │   │   ├── adversarial.jsonl  # 40 unanswerable questions (verification pending)
 │   │   └── README.md          # labelling + verification protocol
+│   ├── ocr_set/               # phone photos + hand-typed transcripts (README.md: how to make them)
 │   ├── harness/
 │   │   ├── golden_set.py      # loader + text normalisation
 │   │   ├── adversarial.py     # adversarial loader
@@ -169,6 +170,7 @@ looked up through the `ChunkStore` protocol.
 │   │   ├── runner.py          # `python -m eval.harness.runner --strategy ...`
 │   │   ├── sweep.py           # chunk size / overlap sweep -> results/chunk-sweep.md
 │   │   ├── calibrate.py       # abstention-threshold sweep (no LLM calls)
+│   │   ├── ocr_ablation.py    # OCR clean-up ablation: CER/WER per step -> results/ocr-ablation.md
 │   │   └── validate_golden.py # checks every span really occurs on its page
 │   └── results/               # committed JSON / markdown results
 ├── scripts/fetch_corpus.py    # downloads the 18 benchmark PDFs into data/papers/
@@ -193,7 +195,7 @@ looked up through the `ChunkStore` protocol.
 | `app/retrieval` | Rank chunks for a question; decide whether the evidence is good enough | `DenseRetriever`, `SparseRetriever`, `HybridRetriever`, `RerankingRetriever`, `ConfidenceGate` |
 | `app/generation` | Cited answers from the configured LLM (and verify citations); per-upload guides | `generate_answer`, `answer_client`, `guide_client`, `GroqClient`, `GeminiClient`, `assemble`, `Answer`, `SourceGuide` |
 | `app/pipeline.py` | One question end to end | `QueryPipeline.answer() -> AnswerResult` |
-| `eval/harness` | Measure retrieval and calibrate the gate; `EvalCorpus` also holds the notebook's chunks | `load_corpus`, `EvalCorpus.empty/subset/build_retriever`, `run`, `sweep` |
+| `eval/harness` | Measure retrieval, calibrate the gate, ablate OCR clean-up (`levenshtein`, `cer`, `wer`, `ARMS`); `EvalCorpus` also holds the notebook's chunks | `load_corpus`, `EvalCorpus.empty/subset/build_retriever`, `run`, `sweep` |
 | `ui/service.py` | Hold a corpus + models, add/remove documents, build retrievers per (strategy, selected sources), run a question | `DemoService.ask(..., sources) -> DemoResult`, `add_document`, `remove_document`, `NoSourcesError` |
 | `ui/streamlit_app.py` | Streamlit page over the 18 papers | Streamlit only, no logic |
 | `api/notebook.py` | Sources in upload order, guides written on a background thread, case studies per source | `NotebookService`, `SourceInfo.case_studies`, `OFF_TOPIC_QUESTION` |
@@ -337,6 +339,7 @@ make eval               # headline Recall@k for hybrid+rerank
 make eval-ablation      # all six retrievers
 make eval-sweep         # chunk size / overlap sweep (re-ingests the corpus 6x, slow)
 make eval-calibrate     # abstention threshold sweep (no API calls)
+make eval-ocr           # OCR clean-up ablation over eval/ocr_set/ (needs Tesseract + photos)
 ```
 
 **Demo tip:** on Groq (default) the binding limit is 8,000 tokens a minute, so ask at a talking

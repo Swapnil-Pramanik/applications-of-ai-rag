@@ -1,4 +1,4 @@
-.PHONY: setup demo api web test lint format typecheck corpus validate-golden eval eval-ablation eval-sweep eval-calibrate
+.PHONY: setup demo api web test lint format typecheck corpus validate-golden eval eval-ablation eval-sweep eval-calibrate eval-ocr
 
 setup:
 	uv sync
@@ -57,3 +57,8 @@ eval-sweep:
 # Sweeps the abstention threshold. Retrieval-side only: zero Gemini calls.
 eval-calibrate:
 	uv run python -m eval.harness.calibrate
+
+# OCR clean-up ablation over the phone photos in eval/ocr_set/ (CER/WER per
+# step). Needs Tesseract. No API calls. Writes eval/results/ocr-ablation.md.
+eval-ocr:
+	uv run python -m eval.harness.ocr_ablation
