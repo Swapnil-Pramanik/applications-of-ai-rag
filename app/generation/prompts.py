@@ -1,7 +1,10 @@
 """The system instruction and the numbered SOURCES block.
 
 The model answers only from the SOURCES, citing each claim by number, and
-never from its own knowledge. It reports how well they cover the question
+never brings in outside facts. It may reason over them: combine facts from
+several sources, add up, count, compare and compute percentages, as long as
+every number it uses comes from a cited source. The conversation so far is
+included so follow-up questions make sense. It reports how well they cover the question
 (`evidence`); when it says `not_found`, the service asks again with the whole
 document as the SOURCES (see `ui/service.py`).
 
@@ -11,6 +14,7 @@ Sources are numbered, and the numbering is the contract: the model cites
 
 from __future__ import annotations
 
+from app.generation.schema import Exchange
 from app.retrieval.base import RetrievedChunk
 
 SYSTEM_INSTRUCTION = """\
@@ -20,21 +24,32 @@ appear one row per line, as "column: value; column: value".
 
 Rules, in priority order:
 
-1. Use only the SOURCES. Never answer from your own knowledge, even when you are sure, and never \
-fill a gap with a guess.
+1. Every fact you use must come from the SOURCES. Never bring in outside facts, even when you are \
+sure, and never fill a gap with a guess.
 
-2. Set `evidence`: "found" if the SOURCES answer the question fully, "partial" if they answer \
-part of it, "not_found" if they do not answer it. Read tables and lists carefully before deciding.
+2. Think like an analyst, not a search box. You may combine facts from several sources, add up \
+values, count items, compare, and compute differences, ratios and percentages. When you do, show \
+the working in the claim (for example "20 of 160 credits = 12.5%") and cite every source whose \
+numbers you used. If a total is not stated, compute it from the parts the SOURCES give, and say \
+that you did.
 
-3. Put the answer into `claims`. Each claim is one or two sentences and lists the source numbers \
-that support it in `source_ids`. Never cite a number that is not in the SOURCES block.
+3. The CONVERSATION SO FAR is only there to understand what the question refers to. Do not \
+treat earlier answers as sources and never cite them.
 
-4. If `evidence` is "partial" or "not_found", say in one sentence in `missing` what the SOURCES \
+4. Set `evidence`: "found" if the SOURCES (with any calculation from them) answer the question \
+fully, "partial" if they answer part of it, "not_found" if they do not answer it. Read tables and \
+lists carefully before deciding.
+
+5. Put the answer into `claims`: start with the direct answer, then the supporting details. Each \
+claim is one or two sentences and lists the source numbers that support it in `source_ids`. Never \
+cite a number that is not in the SOURCES block.
+
+6. If `evidence` is "partial" or "not_found", say in one sentence in `missing` what the SOURCES \
 do not cover.
 
-5. Copy numbers, symbols and names exactly as the SOURCES write them.
+7. Copy numbers, symbols and names exactly as the SOURCES write them.
 
-6. Answer the question that was asked. Do not add background the question did not request.\
+8. Answer the question that was asked. Do not add background the question did not request.\
 """
 
 
@@ -48,21 +63,31 @@ def format_sources(chunks: list[RetrievedChunk]) -> str:
     return "\n\n".join(blocks)
 
 
-def build_prompt(question: str, chunks: list[RetrievedChunk]) -> str:
+def build_prompt(
+    question: str, chunks: list[RetrievedChunk], history: list[Exchange] | None = None
+) -> str:
     """The user turn. The question is repeated after the sources deliberately.
 
     Long-context models attend more reliably to the start and end of a prompt
     than to its middle, and the SOURCES block is by far the largest part of
-    this one. Restating the question after it costs a handful of tokens and
-    keeps the actual task adjacent to the generation point.
+    this one. Restating the question after it keeps the task next to the
+    generation point.
     """
+    from app.generation.planner import format_history  # planner imports gemini, which imports us
+
+    conversation = (
+        f"CONVERSATION SO FAR (context only, not a source):\n{format_history(history)}\n\n"
+        if history
+        else ""
+    )
     if not chunks:
         return (
-            f"QUESTION: {question}\n\nSOURCES:\n(none: the search returned no passages)\n\n"
+            f"{conversation}QUESTION: {question}\n\nSOURCES:\n"
+            "(none: the search returned no passages)\n\n"
             "There is nothing to answer from, so set evidence to not_found."
         )
     return (
-        f"QUESTION: {question}\n\n"
+        f"{conversation}QUESTION: {question}\n\n"
         f"SOURCES:\n{format_sources(chunks)}\n\n"
-        f"Answer this question using only the sources above: {question}"
+        f"Answer this question from the sources above, reasoning over them where needed: {question}"
     )

@@ -5,8 +5,9 @@ Gemini's (about 1,000 requests/day for gpt-oss-120b, against Gemini's 20),
 through an OpenAI-compatible HTTP API. Called with plain `httpx` rather than
 another SDK: one POST is all either interface needs.
 
-It implements both `StructuredClient.generate` (cited answers) and
-`GuideClient.generate_guide` (per-upload guides), with the same prompts and
+It implements `StructuredClient.generate` (cited answers),
+`PlannerClient.plan_queries` (query planning) and `GuideClient.generate_guide`
+(per-upload guides), with the same prompts and
 the same Pydantic schemas as the Gemini path, so search and citation checking
 cannot tell which provider answered.
 
@@ -31,6 +32,7 @@ from pydantic import BaseModel, ValidationError
 from app.core.config import settings
 from app.generation.gemini import GenerationUnavailableError
 from app.generation.guide import GUIDE_INSTRUCTION, SourceGuide
+from app.generation.planner import PLANNER_INSTRUCTION, QueryPlan
 from app.generation.prompts import SYSTEM_INSTRUCTION
 from app.generation.schema import ModelAnswer
 
@@ -139,6 +141,19 @@ class GroqClient:
             return ModelAnswer.model_validate_json(content)
         except (ValidationError, json.JSONDecodeError) as exc:
             raise GenerationUnavailableError("Groq did not return a well-formed answer.") from exc
+
+    def plan_queries(self, prompt: str) -> QueryPlan:
+        content = self._complete(
+            PLANNER_INSTRUCTION,
+            prompt,
+            QueryPlan,
+            temperature=0.0,
+            max_tokens=settings.groq_plan_max_tokens,
+        )
+        try:
+            return QueryPlan.model_validate_json(content)
+        except (ValidationError, json.JSONDecodeError) as exc:
+            raise GenerationUnavailableError("Groq did not return a well-formed plan.") from exc
 
     def generate_guide(self, text: str) -> SourceGuide:
         content = self._complete(

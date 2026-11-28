@@ -5,9 +5,19 @@ const s = (x: number) => `${x.toFixed(x < 0.1 ? 2 : 1)} s`;
 /** One quiet line: what ran for this answer and how long each step took. */
 export default function Steps({ result }: { result: QueryResponse }) {
   const fb = result.fallback;
-  const parts: { name: string; time?: number; title: string; strong?: boolean }[] = [
-    { name: `Retrieve top ${result.passages.length}`, time: result.retrieval_seconds, title: result.strategy_label },
-  ];
+  const parts: { name: string; time?: number; title: string; strong?: boolean }[] = [];
+  if (result.plan_seconds > 0) {
+    parts.push({
+      name: result.plan_cached ? "Understand question (reused)" : "Understand question",
+      time: result.plan_seconds,
+      title: "One small LLM call rewrites the question and plans the searches (same for every strategy)",
+    });
+  }
+  parts.push({
+    name: `Retrieve ${result.passages.length} passages`,
+    time: result.retrieval_seconds,
+    title: `${result.strategy_label}, ${result.search_queries.length} search(es)`,
+  });
   if (result.status !== "retrieval_only" && !(result.status === "error" && result.answer_seconds === 0)) {
     parts.push({ name: "Answer from passages", time: result.answer_seconds, title: "LLM call with the top passages" });
   }

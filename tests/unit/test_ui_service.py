@@ -14,7 +14,8 @@ import pytest
 
 from app.core.config import settings
 from app.generation.gemini import GenerationUnavailableError
-from app.generation.schema import Answer, Citation, Claim, ModelAnswer, ModelClaim
+from app.generation.planner import QueryPlan
+from app.generation.schema import Answer, Citation, Claim, Exchange, ModelAnswer, ModelClaim
 from app.ingestion.embedder import Embedder
 from app.ingestion.pipeline import EmbeddedChunk
 from app.retrieval.reranker import Reranker
@@ -61,17 +62,18 @@ class StubClient:
         *answers: ModelAnswer,
         error: Exception | None = None,
         fail_on_call: int | None = None,
+        fail_on_calls: tuple[int, ...] = (),
     ):
         self._answers = list(answers) or [FOUND]
         self._error = error
-        self._fail_on_call = fail_on_call
+        self._fail_on = set(fail_on_calls) | ({fail_on_call} if fail_on_call else set())
         self.calls = 0
         self.prompts: list[str] = []
 
     def generate(self, prompt: str) -> ModelAnswer:
         self.calls += 1
         self.prompts.append(prompt)
-        if self._error is not None and self._fail_on_call in (None, self.calls):
+        if self._error is not None and (not self._fail_on or self.calls in self._fail_on):
             raise self._error
         return self._answers[min(self.calls, len(self._answers)) - 1]
 
@@ -357,3 +359,118 @@ def test_a_long_rate_limit_is_reported_not_waited(monkeypatch: pytest.MonkeyPatc
     limit = GenerationUnavailableError("busy", status_code=429, retry_after=600.0)
     result = service(StubClient(error=limit)).ask(QUESTION, "sparse")
     assert result.status == "error" and result.waited_seconds == 0
+
+
+# --- understanding the question: planning, history, several searches -------
+
+
+class StubPlanner:
+    def __init__(self, plan: QueryPlan | None = None, error: Exception | None = None):
+        self.plan = plan or QueryPlan(
+            standalone_question="What is Adam's default beta2?",
+            search_queries=["adam default settings", "residual learning"],
+        )
+        self.error = error
+        self.prompts: list[str] = []
+
+    def plan_queries(self, prompt: str) -> QueryPlan:
+        self.prompts.append(prompt)
+        if self.error is not None:
+            raise self.error
+        return self.plan
+
+
+def planned(
+    planner: StubPlanner, client: StubClient | None = None, **kwargs: object
+) -> DemoService:
+    return service(client or StubClient(), planner=planner, **kwargs)
+
+
+def test_every_planned_search_is_run_and_the_results_merged() -> None:
+    result = planned(StubPlanner()).ask("so what about that?", "sparse")
+
+    assert result.standalone_question == "What is Adam's default beta2?"
+    assert result.search_queries == ("adam default settings", "residual learning")
+    # One passage per search (top_k=1), best of each, no duplicates.
+    assert {c.source_filename for c in result.retrieved} == {"1412.6980.pdf", "1512.03385.pdf"}
+
+
+def test_the_merged_passages_are_capped() -> None:
+    planner = StubPlanner(
+        QueryPlan(standalone_question="q", search_queries=["adam", "residual", "beta2"])
+    )
+    result = planned(planner, max_passages=2).ask("q", "sparse")
+    assert len(result.retrieved) == 2
+
+
+def test_the_answer_uses_the_complete_question_and_the_conversation() -> None:
+    client = StubClient(FOUND)
+    planner = StubPlanner()
+    history = [Exchange("Which optimizer does the paper use?", "Adam [1].")]
+    planned(planner, client).ask("so what is its beta2?", "sparse", history=history)
+
+    assert "User: Which optimizer does the paper use?" in planner.prompts[0]
+    assert "QUESTION: What is Adam's default beta2?" in client.prompts[0]
+    assert "CONVERSATION SO FAR" in client.prompts[0]
+
+
+def test_only_the_last_few_turns_are_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "history_turns", 2)
+    planner = StubPlanner()
+    history = [Exchange(f"question {i}?", f"answer {i}") for i in range(5)]
+    planned(planner).ask("q", "sparse", history=history)
+    assert "question 4?" in planner.prompts[0] and "question 2?" not in planner.prompts[0]
+
+
+def test_the_plan_is_reused_across_strategies() -> None:
+    planner = StubPlanner()
+    svc = planned(planner)
+    first = svc.ask("q", "sparse")
+    second = svc.ask("q", "dense")
+
+    assert len(planner.prompts) == 1
+    assert not first.plan_cached and second.plan_cached
+    assert second.search_queries == first.search_queries
+
+
+def test_a_planner_outage_falls_back_to_the_question_as_typed() -> None:
+    planner = StubPlanner(error=GenerationUnavailableError("busy", status_code=503))
+    result = planned(planner).ask(QUESTION, "sparse")
+
+    assert result.status == "found"
+    assert result.search_queries == (QUESTION,) and result.standalone_question == QUESTION
+
+
+def test_retrieval_only_mode_does_not_plan() -> None:
+    planner = StubPlanner()
+    result = planned(planner).ask(QUESTION, "sparse", generate=False)
+    assert planner.prompts == [] and result.search_queries == (QUESTION,)
+
+
+def test_strategy_time_is_retrieval_answer_and_fallback() -> None:
+    result = planned(StubPlanner(), StubClient(NOT_FOUND, FOUND)).ask(QUESTION, "sparse")
+    assert result.fallback is not None
+    assert result.strategy_seconds == pytest.approx(
+        result.retrieval_seconds + result.answer_seconds + result.fallback.seconds
+    )
+
+
+def test_repeated_short_rate_limits_are_waited_out_within_the_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    slept: list[float] = []
+    monkeypatch.setattr("ui.service.time.sleep", slept.append)
+    limit = GenerationUnavailableError("busy", status_code=429, retry_after=4.0)
+    client = StubClient(FOUND, error=limit, fail_on_calls=(1, 2))
+    result = service(client, rate_limit_max_wait=10.0).ask(QUESTION, "sparse")
+
+    assert result.status == "found" and client.calls == 3
+    assert slept == [4.5, 4.5] and result.waited_seconds == 9.0
+
+
+def test_rate_limits_beyond_the_budget_are_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ui.service.time.sleep", lambda _s: None)
+    limit = GenerationUnavailableError("busy", status_code=429, retry_after=4.0)
+    client = StubClient(error=limit)  # fails every time
+    result = service(client, rate_limit_max_wait=10.0).ask(QUESTION, "sparse")
+    assert result.status == "error" and client.calls == 3  # two waits fit, the third does not

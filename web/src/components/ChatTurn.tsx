@@ -67,6 +67,34 @@ function replyFor(turn: Turn): Reply | null {
   };
 }
 
+/** How the question was understood and which searches ran, when that differs from what was typed. */
+function Understood({ result, typed }: { result: QueryResponse; typed: string }) {
+  const rewritten = result.standalone_question && result.standalone_question.trim() !== typed.trim();
+  const several = result.search_queries.length > 1;
+  if (!rewritten && !several) return null;
+  return (
+    <p className="text-xs text-muted">
+      {rewritten && (
+        <>
+          Understood as <span className="text-ink">&ldquo;{result.standalone_question}&rdquo;</span>
+          {several ? ". " : ""}
+        </>
+      )}
+      {several && (
+        <>
+          Searched for{" "}
+          {result.search_queries.map((q, i) => (
+            <span key={q}>
+              {i > 0 && " · "}
+              <span className="rounded-md bg-surface px-1.5 py-0.5">{q}</span>
+            </span>
+          ))}
+        </>
+      )}
+    </p>
+  );
+}
+
 function Avatar() {
   return (
     <div className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-ink text-[13px] font-semibold text-bg" aria-hidden>
@@ -181,6 +209,7 @@ export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animat
                 </p>
               )}
               {turn.result.fallback?.error && <p className="text-xs text-muted">{turn.result.fallback.error}</p>}
+              <Understood result={turn.result} typed={turn.question} />
               <Steps result={turn.result} />
               {turn.comparison && (
                 <div className="pt-2">

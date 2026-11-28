@@ -32,6 +32,7 @@ from api.schemas import (
 )
 from app.core.config import settings
 from app.generation.llm import llm_label
+from app.generation.schema import Exchange
 from app.ingestion.parsers import UnsupportedFormatError
 from eval.harness.corpus_index import EvalCorpus
 from ui.service import (
@@ -139,7 +140,14 @@ def create_app(notebook: NotebookService | None = None) -> FastAPI:
         if not question:
             raise HTTPException(422, "question is empty")
         try:
-            result = nb.ask(question, body.strategy, generate=body.generate, sources=body.sources)
+            history = [Exchange(question=t.question, answer=t.answer) for t in body.history]
+            result = nb.ask(
+                question,
+                body.strategy,
+                generate=body.generate,
+                sources=body.sources,
+                history=history,
+            )
         except NoSourcesError as error:
             raise HTTPException(422, str(error)) from error
         return to_response(result)

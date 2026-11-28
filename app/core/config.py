@@ -74,6 +74,8 @@ class Settings(BaseSettings):
     groq_guide_max_chars: int = 16_000
     groq_answer_max_tokens: int = 1024
     groq_guide_max_tokens: int = 1200
+    # Query planning is a short reply; gpt-oss still reasons first, so leave room.
+    groq_plan_max_tokens: int = 400
 
     # Upstream failure handling. The SDK retries 5xx with backoff by default,
     # and left unbounded that turned a single 503 into a 128s hang in a Day 10
@@ -110,9 +112,19 @@ class Settings(BaseSettings):
     # passages). ~10k chars is ~2.5k tokens, so a first call and a fallback
     # fit inside Groq's free tier of 8,000 tokens a minute.
     fallback_max_chars: int = 10_000
-    # On a rate-limit reply that asks us to wait at most this long, wait once
-    # and retry. The wait is reported separately and never counted as LLM time.
-    rate_limit_max_wait_seconds: float = 30.0
+    # On a rate-limit reply, wait as asked and retry, as long as one question's
+    # total wait stays within this. The wait is reported separately and never
+    # counted as LLM time.
+    rate_limit_max_wait_seconds: float = 45.0
+
+    # Query planning: one small LLM call rewrites a follow-up into a complete
+    # question and splits it into up to 3 searches (see app/generation/planner.py).
+    query_planning: bool = True
+    # Each search keeps this many passages; the merged list is capped at
+    # max_passages, so a 3-search question can bring up to 10 passages.
+    max_passages: int = 10
+    # How many earlier turns of the conversation the LLM sees.
+    history_turns: int = 3
 
     @field_validator("llm_provider")
     @classmethod

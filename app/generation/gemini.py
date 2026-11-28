@@ -30,7 +30,7 @@ from google.genai import errors, types
 from app.core.config import settings
 from app.generation.citations import assemble
 from app.generation.prompts import SYSTEM_INSTRUCTION, build_prompt
-from app.generation.schema import Answer, ModelAnswer
+from app.generation.schema import Answer, Exchange, ModelAnswer
 from app.retrieval.base import RetrievedChunk
 
 
@@ -131,6 +131,7 @@ def generate_answer(
     chunks: list[RetrievedChunk],
     *,
     client: StructuredClient | None = None,
+    history: list[Exchange] | None = None,
 ) -> Answer:
     """Retrieved chunks in, grounded and citation-checked answer out.
 
@@ -144,5 +145,5 @@ def generate_answer(
         from app.generation.llm import answer_client
 
         client = answer_client()
-    model_answer = client.generate(build_prompt(question, chunks))
+    model_answer = client.generate(build_prompt(question, chunks, history))
     return assemble(model_answer, chunks)

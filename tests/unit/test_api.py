@@ -188,3 +188,16 @@ def test_a_photo_of_a_page_is_read_by_ocr(client: TestClient) -> None:
     source = add(client, ("page.png", png.tobytes(), "image/png"))
     assert source["ocr_pages"] == 1 and source["chunks"] >= 1
     assert add(client)["ocr_pages"] == 0  # a text file is not OCR'd
+
+
+def test_the_conversation_is_accepted_and_the_plan_returned(client: TestClient) -> None:
+    add(client)
+    history = [{"question": "What optimizer?", "answer": "The zebrafish optimizer."}]
+    data = ask(client, "and its learning rate?", history=history)
+    # With a stub LLM there is no planner, so the question is its own search.
+    assert data["standalone_question"] == "and its learning rate?"
+    assert data["search_queries"] == ["and its learning rate?"]
+    assert data["plan_seconds"] == 0 and data["plan_cached"] is False
+    assert data["strategy_seconds"] >= data["retrieval_seconds"]
+    too_long = {"question": "x", "sources": ["notes.txt"], "history": [history[0]] * 21}
+    assert client.post("/api/query", json=too_long).status_code == 422

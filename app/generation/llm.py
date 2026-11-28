@@ -10,10 +10,15 @@ from app.core.config import settings
 from app.generation.gemini import GeminiClient, StructuredClient
 from app.generation.groq import GroqClient
 from app.generation.guide import GeminiGuideClient, GuideClient
+from app.generation.planner import GeminiPlannerClient, PlannerClient
 
 
 def answer_client() -> StructuredClient:
     return GroqClient() if settings.llm_provider == "groq" else GeminiClient()
+
+
+def planner_client() -> PlannerClient:
+    return GroqClient() if settings.llm_provider == "groq" else GeminiPlannerClient()
 
 
 def guide_client() -> GuideClient:

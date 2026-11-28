@@ -19,9 +19,19 @@ no field for it.
 
 from __future__ import annotations
 
+import re
+
 from app.core.config import settings
 from app.generation.schema import Answer, Citation, Claim, ModelAnswer
 from app.retrieval.base import RetrievedChunk
+
+# gpt-oss sometimes writes its own internal citation markers into the text,
+# e.g. "...= 20【4†L5-L6】." Our citations come from `source_ids`, so drop them.
+_MODEL_MARKERS = re.compile(r"\s*【[^】]*】")
+
+
+def clean_claim_text(text: str) -> str:
+    return _MODEL_MARKERS.sub("", text).strip()
 
 
 def resolve_source_ids(
@@ -66,7 +76,7 @@ def assemble(
             continue
         claims.append(
             Claim(
-                text=model_claim.text,
+                text=clean_claim_text(model_claim.text),
                 citations=tuple(Citation.from_chunk(chunk) for chunk in resolved),
             )
         )

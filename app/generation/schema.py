@@ -68,6 +68,14 @@ class ModelAnswer(BaseModel):
 
 
 @dataclass(frozen=True)
+class Exchange:
+    """One earlier turn of the conversation: what the user asked and what we answered."""
+
+    question: str
+    answer: str
+
+
+@dataclass(frozen=True)
 class Citation:
     """A resolved pointer into the corpus. Every field comes from our records."""
 

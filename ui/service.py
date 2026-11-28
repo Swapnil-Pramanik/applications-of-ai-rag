@@ -1,7 +1,11 @@
 """The notebook's decision logic: retrieve, answer, and fall back to the whole document.
 
-One question goes through up to three steps:
+One question goes through up to four steps:
 
+0. **Understand.** One small LLM call (`app/generation/planner.py`) rewrites a
+   follow-up into a complete question using the conversation so far, and
+   splits it into 1-3 searches (one per fact the answer needs). Cached per
+   question + conversation, so Compare mode plans once for all strategies.
 1. **Retrieve.** The chosen strategy picks the 5 most relevant passages from
    the selected sources. Three strategies, one per category:
 
@@ -13,7 +17,11 @@ One question goes through up to three steps:
      fused (RRF), then re-scored by a model that reads question and passage
      together.
 
-2. **Answer.** The LLM answers only from those passages, citing each claim.
+   Every planned search is run and the results merged (up to
+   `settings.max_passages`).
+2. **Answer.** The LLM answers from those passages, citing each claim. It may
+   reason over them (add up, compare, compute percentages) but never brings
+   in outside facts.
 3. **Whole-document fallback.** If the passages do not answer the question
    (`not_found` or `partial`), the LLM is asked again with the whole selected
    document as its sources (up to `settings.fallback_max_chars`; a longer
@@ -29,17 +37,19 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Collection
+from collections import OrderedDict
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypeVar
 
 import numpy as np
 
 from app.core.config import settings
 from app.core.corpus import title_for
 from app.generation.gemini import GenerationUnavailableError, StructuredClient, generate_answer
-from app.generation.schema import Answer, Citation, Claim
+from app.generation.planner import PlannerClient, QueryPlan, build_plan_prompt
+from app.generation.schema import Answer, Citation, Claim, Exchange
 from app.ingestion.embedder import Embedder
 from app.ingestion.parsers import PageContent, parse_document
 from app.ingestion.pipeline import EmbeddedChunk, ingest_document
@@ -48,6 +58,8 @@ from app.retrieval.reranker import Reranker
 from eval.harness.corpus_index import EvalCorpus
 
 Family = Literal["uninformed", "informed", "reranked"]
+T = TypeVar("T")
+PLAN_CACHE_SIZE = 64
 
 
 @dataclass(frozen=True)
@@ -137,6 +149,20 @@ class DemoResult:
     seconds: float  # everything, end to end, minus any rate-limit wait
     # Time spent waiting out the LLM's rate limit; excluded from every timing.
     waited_seconds: float = 0.0
+    # Query planning: the complete question and the searches actually run.
+    standalone_question: str = ""
+    search_queries: tuple[str, ...] = ()
+    plan_seconds: float = 0.0
+    plan_cached: bool = False  # planned earlier for the same question (e.g. Compare mode)
+
+    @property
+    def strategy_seconds(self) -> float:
+        """Retrieval + answer + whole-document read: the part that depends on the strategy."""
+        return (
+            self.retrieval_seconds
+            + self.answer_seconds
+            + (self.fallback.seconds if self.fallback else 0.0)
+        )
 
     @property
     def status(self) -> Status:
@@ -202,22 +228,33 @@ class _Timed:
         self._max_wait = max_wait
         self.waited = 0.0
 
-    def answer(self, question: str, chunks: list[RetrievedChunk]) -> tuple[Answer, float]:
-        """(answer, seconds the successful call took). Raises the outage if it persists."""
-        for attempt in (1, 2):
+    def call(self, fn: Callable[[], T]) -> tuple[T, float]:
+        """(result, seconds the successful call took).
+
+        Groq refills its per-minute token budget continuously and says how long
+        to wait (`retry-after`), so a rate-limited call is retried after that
+        wait, as long as this question's total wait stays within `max_wait`.
+        Any other failure, or a longer wait, is raised.
+        """
+        while True:
             started = time.perf_counter()
             try:
-                answer = generate_answer(question, chunks, client=self._client)
-                return answer, time.perf_counter() - started
+                return fn(), time.perf_counter() - started
             except GenerationUnavailableError as outage:
                 wait = outage.retry_after
-                if attempt == 2 or outage.status_code != 429 or wait is None:
+                if outage.status_code != 429 or wait is None:
                     raise
-                if wait > self._max_wait:
+                if self.waited + wait + 0.5 > self._max_wait:
                     raise
                 time.sleep(wait + 0.5)
                 self.waited += wait + 0.5
-        raise AssertionError("unreachable")
+
+    def answer(
+        self, question: str, chunks: list[RetrievedChunk], history: list[Exchange]
+    ) -> tuple[Answer, float]:
+        return self.call(
+            lambda: generate_answer(question, chunks, client=self._client, history=history)
+        )
 
 
 class DemoService:
@@ -231,7 +268,12 @@ class DemoService:
         top_k: int | None = None,
         fallback_max_chars: int | None = None,
         rate_limit_max_wait: float | None = None,
+        planner: PlannerClient | None = None,
+        max_passages: int | None = None,
     ):
+        """`planner` plans queries; when it is None it defaults to the configured
+        LLM, except when a stub `client` is injected (tests), where planning is
+        off unless a planner is passed too."""
         self._corpus = corpus
         self._embedder = embedder
         self._uploaded: list[str] = []
@@ -249,6 +291,12 @@ class DemoService:
             rate_limit_max_wait
             if rate_limit_max_wait is not None
             else settings.rate_limit_max_wait_seconds
+        )
+        self._planner = planner
+        self._plan_enabled = settings.query_planning and (planner is not None or client is None)
+        self._max_passages = max_passages if max_passages is not None else settings.max_passages
+        self._plans: OrderedDict[tuple[str, tuple[Exchange, ...]], tuple[QueryPlan, float]] = (
+            OrderedDict()
         )
         # Keyed by (strategy, selected sources); None means "every source".
         self._retrievers: dict[tuple[str, frozenset[str] | None], Retriever] = {}
@@ -382,6 +430,40 @@ class DemoService:
         kept.sort(key=lambda c: order[c.vector_id])
         return kept, len(chunks)
 
+    def _plan(
+        self, question: str, history: list[Exchange], llm: _Timed
+    ) -> tuple[QueryPlan, float, bool]:
+        """(plan, seconds, cached). Without a planner, the question is its own only search."""
+        if not self._plan_enabled:
+            return QueryPlan(standalone_question=question, search_queries=[question]), 0.0, False
+        key = (question, tuple(history))
+        if key in self._plans:
+            plan, seconds = self._plans[key]
+            self._plans.move_to_end(key)
+            return plan, seconds, True
+        if self._planner is None:
+            from app.generation.llm import planner_client
+
+            self._planner = planner_client()
+        planner = self._planner
+        plan, seconds = llm.call(lambda: planner.plan_queries(build_plan_prompt(question, history)))
+        self._plans[key] = (plan, seconds)
+        if len(self._plans) > PLAN_CACHE_SIZE:
+            self._plans.popitem(last=False)
+        return plan, seconds, False
+
+    def _retrieve(self, retriever: Retriever, queries: list[str]) -> list[RetrievedChunk]:
+        """Run every search and merge round-robin (best of each first), without duplicates."""
+        per_query = [retriever.retrieve(query, self._top_k) for query in queries]
+        if len(per_query) == 1:
+            return per_query[0]
+        merged: dict[int, RetrievedChunk] = {}
+        for rank in range(self._top_k):
+            for results in per_query:
+                if rank < len(results):
+                    merged.setdefault(results[rank].vector_id, results[rank])
+        return list(merged.values())[: self._max_passages]
+
     def ask(
         self,
         question: str,
@@ -389,20 +471,39 @@ class DemoService:
         *,
         generate: bool = True,
         sources: Collection[str] | None = None,
+        history: list[Exchange] | None = None,
     ) -> DemoResult:
-        """Retrieve with `strategy` from `sources` (every source when None), then answer.
+        """Understand, retrieve with `strategy` from `sources` (all when None), then answer.
 
+        `history` is the earlier turns of this conversation, oldest first.
         Raises `NoSourcesError` when the selection contains no indexed text,
         and `ValueError` for an unknown strategy.
         """
         if strategy not in STRATEGY_BY_KEY:
             raise ValueError(f"unknown strategy {strategy!r}")
+        turns = list(history or [])[-settings.history_turns :]
         started = time.perf_counter()
-        retriever = self.retriever(strategy, sources)
-        retrieved = retriever.retrieve(question, self._top_k)
-        retrieval_seconds = time.perf_counter() - started
-
         llm = _Timed(self._client, self._max_wait)
+        retriever = self.retriever(strategy, sources)  # raises NoSourcesError before any LLM call
+
+        plan_error: str | None = None
+        if generate:
+            try:
+                plan, plan_seconds, plan_cached = self._plan(question, turns, llm)
+            except GenerationUnavailableError as outage:
+                # Planning is a help, not a requirement: search with the question as typed.
+                plan = QueryPlan(standalone_question=question, search_queries=[question])
+                plan_seconds, plan_cached = 0.0, False
+                plan_error = explain_outage(outage)
+        else:
+            plan = QueryPlan(standalone_question=question, search_queries=[question])
+            plan_seconds, plan_cached = 0.0, False
+        complete = plan.standalone_question.strip() or question
+        queries = plan.queries(complete)
+
+        retrieval_started = time.perf_counter()
+        retrieved = self._retrieve(retriever, queries)
+        retrieval_seconds = time.perf_counter() - retrieval_started
 
         def result(
             answer: Answer | None,
@@ -421,26 +522,30 @@ class DemoService:
                 fallback=fallback,
                 seconds=time.perf_counter() - started - llm.waited,
                 waited_seconds=llm.waited,
+                standalone_question=complete,
+                search_queries=tuple(queries),
+                plan_seconds=plan_seconds,
+                plan_cached=plan_cached,
             )
 
         if not generate:
             return result(None)
 
         try:
-            first, answer_seconds = llm.answer(question, retrieved)
+            first, answer_seconds = llm.answer(complete, retrieved, turns)
         except GenerationUnavailableError as outage:
-            return result(None, error=explain_outage(outage))
+            return result(None, error=plan_error or explain_outage(outage))
         if first.evidence == "found":
             return result(first, answer_seconds)
 
-        # The top passages fell short: read the whole document.
+        # The passages fell short: read the whole document.
         first_status: Literal["partial", "not_found"] = first.evidence
-        document, total = self.document_passages(question, sources)
+        document, total = self.document_passages(" ".join([complete, *queries]), sources)
         if {c.vector_id for c in document} <= {c.vector_id for c in retrieved}:
             # The passages already were the whole document; reading it again adds nothing.
             return result(first, answer_seconds)
         try:
-            second, fallback_seconds = llm.answer(question, document)
+            second, fallback_seconds = llm.answer(complete, document, turns)
         except GenerationUnavailableError as outage:
             failed = Fallback(len(document), total, 0.0, first_status, error=explain_outage(outage))
             return result(first, answer_seconds, failed)

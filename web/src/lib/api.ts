@@ -50,6 +50,16 @@ export interface QueryResponse {
   passages: Passage[];
   seconds: number;
   waited_seconds: number; // rate-limit wait, not included in seconds
+  standalone_question: string;
+  search_queries: string[];
+  plan_seconds: number;
+  plan_cached: boolean;
+  strategy_seconds: number; // retrieve + answer + whole-document read
+}
+
+export interface Exchange {
+  question: string;
+  answer: string;
 }
 
 export interface CaseStudy {
@@ -123,9 +133,15 @@ export function addSource(file: File) {
 export const removeSource = (filename: string) =>
   call<void>(`/api/sources/${encodeURIComponent(filename)}`, { method: "DELETE" });
 
-export const ask = (question: string, strategy: string, generate: boolean, sources: string[]) =>
+export const ask = (
+  question: string,
+  strategy: string,
+  generate: boolean,
+  sources: string[],
+  history: Exchange[] = [],
+) =>
   call<QueryResponse>("/api/query", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ question, strategy, generate, sources }),
+    body: JSON.stringify({ question, strategy, generate, sources, history }),
   });

@@ -13,6 +13,7 @@ import {
   getSources,
   removeSource,
   type CaseStudy,
+  type Exchange,
   type Meta,
   type Source,
 } from "@/lib/api";
@@ -173,6 +174,16 @@ export default function Notebook() {
     const id = nextId.current++;
     const names = selectedSources.map((s) => s.filename);
     const strategies = meta?.strategies ?? [];
+    // The last few answered turns, so follow-ups ("so what percentage is that?") make sense.
+    const history: Exchange[] = turns
+      .filter((t) => t.result && t.result.status !== "error" && t.result.status !== "retrieval_only")
+      .slice(-3)
+      .map((t) => ({
+        question: t.result!.standalone_question || t.question,
+        answer:
+          t.result!.claims.map((c) => c.text).join(" ") ||
+          `The document does not say this. ${t.result!.missing ?? ""}`.trim(),
+      }));
     const strategyLabel = strategies.find((s) => s.key === strategy)?.label ?? strategy;
     setQuestion("");
     if (textarea.current) textarea.current.style.height = "";
@@ -187,13 +198,13 @@ export default function Notebook() {
       setTurns((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
     try {
       if (!compare) {
-        update({ result: await ask(q, strategy, generate, names) });
+        update({ result: await ask(q, strategy, generate, names, history) });
         return;
       }
       // One after another rather than in parallel, so the timings do not compete
       // for the CPU or the LLM's rate limit. The chosen strategy's answer is shown.
       const comparison = [];
-      for (const s of strategies) comparison.push(await ask(q, s.key, generate, names));
+      for (const s of strategies) comparison.push(await ask(q, s.key, generate, names, history));
       const result = comparison.find((r) => r.strategy === strategy) ?? comparison[0];
       update({ result, comparison });
     } catch (e) {

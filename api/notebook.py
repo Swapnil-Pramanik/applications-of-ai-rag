@@ -16,6 +16,7 @@ from typing import Literal
 from app.generation.gemini import GenerationUnavailableError
 from app.generation.guide import GuideClient, SourceGuide
 from app.generation.llm import guide_client
+from app.generation.schema import Exchange
 from app.ingestion.parsers import parse_document
 from ui.service import DemoResult, DemoService, UploadResult
 
@@ -146,6 +147,14 @@ class NotebookService:
         self._ocr_pages.pop(filename, None)
 
     def ask(
-        self, question: str, strategy: str, *, generate: bool, sources: Collection[str]
+        self,
+        question: str,
+        strategy: str,
+        *,
+        generate: bool,
+        sources: Collection[str],
+        history: list[Exchange] | None = None,
     ) -> DemoResult:
-        return self._demo.ask(question, strategy, generate=generate, sources=sources)
+        return self._demo.ask(
+            question, strategy, generate=generate, sources=sources, history=history
+        )

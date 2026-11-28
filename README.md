@@ -1,9 +1,17 @@
 # Grounded Notebook — Applications of AI Project
 
 **A NotebookLM-style, RAG-based document search app.** Upload PDFs, Word files, notes or photos
-of pages, tick which sources to use, pick a retrieval strategy and ask. Every answer comes **only
-from your documents**, with each claim cited to a file, page and passage. The model never answers
-from its own knowledge.
+of pages, tick which sources to use, pick a retrieval strategy and chat. Every fact in an answer
+comes **only from your documents**, with each claim cited to a file, page and passage. The model
+never brings in outside facts, but it does **reason** over what it finds: it follows the
+conversation ("so what percentage is that?"), and it adds up, compares and computes percentages
+from cited numbers, showing the working.
+
+**Understanding the question first.** Before retrieving, one small LLM call rewrites a follow-up
+into a complete question using the conversation so far, and splits it into up to 3 searches, one
+per fact the answer needs (e.g. "research work credits" and "total credits of the programme").
+The chosen strategy runs every search and the results are merged (up to 10 passages). The plan
+is reused when Compare mode asks the same question with each strategy.
 
 The retrieval strategies are grouped into three categories, so they can be compared the way the
 AI syllabus compares search strategies:
@@ -64,7 +72,12 @@ What the table says, honestly:
   (`eval/results/chunk-sweep.md`).
 
 End-to-end timings with the LLM have not been benchmarked over the 60 questions (that would cost
-~200 rate-limited LLM calls). **TBD.** One live example (GAN paper, *"When generated samples
+~200 rate-limited LLM calls). **TBD.** A second live example: a mock four-year programme booklet (8 semester tables, research-work
+courses in 4 semesters, **no grand total stated**). Q1 "How many credits does research work carry
+in total?" → 20 (2 + 2 + 6 + 10), cited. Follow-up "So what percentage is it out of total
+credits?" → understood as a complete question, semester totals summed to 125, 20 / 125 = 16%,
+correct with every strategy; keyword search needed the whole-document read (2.9 s strategy time),
+semantic search answered from its passages (1.9 s). One live example (GAN paper, *"When generated samples
 become indistinguishable from real data, what does the discriminator output?"*, Groq
 gpt-oss-120b, 2026-11-28): keyword search missed in its top 5 and answered after the
 whole-document read in 1.6 s total; semantic search and hybrid + reranker answered from their
@@ -77,6 +90,8 @@ passages in 0.8 s. A single question is an illustration, not a measurement.
 | Notebook UI: ChatGPT-style chat with typed replies, black-and-white design, collapsible Sources and Guide columns, drop-anywhere upload, light + dark | Done | `web/` |
 | Three retrieval strategies in three categories (uninformed / informed / informed + reranked), per selection of sources | Done | `ui/service.py` `STRATEGIES`, `DemoService.retriever` |
 | Answers only from the document, each claim cited; no general-knowledge answers | Done | `app/generation/prompts.py`, `schema.py`, `citations.py` |
+| Conversation memory (last 3 turns) and query planning: follow-ups rewritten, up to 3 searches per question, merged | Done | `app/generation/planner.py`, `DemoService._plan`, `_retrieve` |
+| Reasoning over sources: sums, comparisons, percentages, with working and citations | Done | `app/generation/prompts.py` rule 2 |
 | Whole-document fallback when the top passages miss (budget 10k chars, best-ranked passages for longer files) | Done | `DemoService.ask`, `document_passages` |
 | Step timings per answer (retrieve / answer / whole-document read / total); rate-limit waits shown apart | Done | `DemoResult`, `web/src/components/Steps.tsx` |
 | Compare all three strategies on one question | Done | `web/src/components/CompareTable.tsx`, `Notebook.tsx` |
@@ -96,13 +111,16 @@ passages in 0.8 s. A single question is an illustration, not a measurement.
  file ──▶ parse* ─▶ chunk (600/90) ──▶ embed (BGE) ──▶ FAISS + BM25 index (per selected sources)
                                                    │
             ┌──────────── retrieval (app/retrieval) ┘
- question ──▶ strategy:  uninformed  = BM25 top 5
+ question + last 3 turns ──▶ planner (1 small LLM call, cached): complete question + 1-3 searches
+                                                   │
+ each search ──▶ strategy:  uninformed  = BM25 top 5
                          informed    = dense (FAISS) top 5
                          reranked    = dense top 20 + BM25 top 20 ─▶ RRF ─▶ cross-encoder ─▶ top 5
+                       ─▶ merged round-robin, no duplicates, ≤10 passages
                                                    │
                                                    ▼
-             LLM (Groq gpt-oss-120b or Gemini): answer ONLY from the 5 passages, cite each claim,
-             report evidence = found | partial | not_found
+             LLM (Groq gpt-oss-120b or Gemini): answer from the passages (+ conversation as
+             context only), reasoning allowed, every number cited; evidence = found | partial | not_found
                                                    │
                          found ──▶ done            │ partial / not_found
                                                    ▼
@@ -147,13 +165,14 @@ client implements `StructuredClient.generate(prompt) -> ModelAnswer`.
 │   │   ├── reranker.py        # cross-encoder reranker
 │   │   └── confidence.py      # abstention gate (calibration eval only)
 │   └── generation/
-│       ├── prompts.py         # system instruction (sources only) + numbered sources
+│       ├── prompts.py         # system instruction (sources only, reasoning allowed) + numbered sources + history
+│       ├── planner.py         # QueryPlan: follow-up -> complete question + 1-3 searches; history formatting
 │       ├── schema.py          # ModelAnswer (evidence, claims, missing) + Answer/Claim/Citation
 │       ├── gemini.py          # Gemini client; GenerationUnavailableError (status, retry_after)
-│       ├── groq.py            # Groq client (gpt-oss-120b) over plain HTTP; reads retry-after
+│       ├── groq.py            # Groq client (gpt-oss-120b): answers, plans, guides; reads retry-after
 │       ├── llm.py             # picks the provider from LLM_PROVIDER; model label for the UI
 │       ├── guide.py           # per-upload summary + case-study questions (one LLM call)
-│       └── citations.py       # resolve cited numbers to real passages; drop uncited claims
+│       └── citations.py       # resolve cited numbers to real passages; drop uncited claims; strip model markers
 ├── api/
 │   ├── main.py                # FastAPI app: health, meta, sources (list/add/remove), query
 │   ├── notebook.py            # NotebookService: sources + background guides over DemoService
@@ -191,9 +210,9 @@ client implements `StructuredClient.generate(prompt) -> ModelAnswer`.
 | `app/core` | Configuration and the benchmark corpus list | `Settings`, `settings`, `CORPUS` |
 | `app/ingestion` | Turn files into embedded chunks; tables as labelled rows; OCR | `parse_document(path, ocr=False, tables=False)`, `table_rows`, `chunk_pages`, `Embedder`, `ingest_document(..., pages=None)` |
 | `app/retrieval` | Rank passages for a question | `SparseRetriever`, `DenseRetriever`, `HybridRetriever`, `RerankingRetriever`, `Reranker` |
-| `app/generation` | Cited answers from the configured LLM, citation checks, per-upload guides | `generate_answer`, `assemble`, `Answer`, `ModelAnswer`, `GroqClient`, `GeminiClient`, `GenerationUnavailableError`, `SourceGuide` |
+| `app/generation` | Query planning, cited answers from the configured LLM, citation checks, per-upload guides | `QueryPlan`, `build_plan_prompt`, `planner_client`, `generate_answer(..., history)`, `assemble`, `Answer`, `ModelAnswer`, `Exchange`, `GroqClient`, `GeminiClient`, `GenerationUnavailableError`, `SourceGuide` |
 | `eval/harness` | Measure retrieval, sweep chunking, calibrate the (eval-only) gate, OCR ablation; `EvalCorpus` also holds the notebook's chunks | `load_corpus`, `EvalCorpus.empty/subset/build_retriever(strategy, embedder=...)`, `run`, `sweep` |
-| `ui/service.py` | The three strategies; retrievers per (strategy, selected sources); retrieve → answer → whole-document fallback; step timings; rate-limit wait outside the timings | `STRATEGIES`, `DemoService.ask(question, strategy, generate, sources) -> DemoResult`, `document_passages`, `Fallback`, `add_document`, `remove_document` |
+| `ui/service.py` | The three strategies; retrievers per (strategy, selected sources); plan → retrieve (every search, merged) → answer → whole-document fallback; step timings; rate-limit waits outside the timings | `STRATEGIES`, `DemoService.ask(question, strategy, generate, sources, history) -> DemoResult`, `_plan` (cached), `_retrieve`, `document_passages`, `Fallback`, `add_document`, `remove_document` |
 | `api/notebook.py` | Sources in upload order, guides written on a background thread, case studies per source | `NotebookService`, `SourceInfo.case_studies`, `OFF_TOPIC_QUESTION` |
 | `api/main.py` | HTTP wrapper; validates strategy, file type and size (20 MB) | `create_app(notebook=None)`, `app` |
 | `api/schemas.py` | Turn results into JSON the frontend only has to draw | `QueryRequest`, `QueryResponse`, `FallbackOut`, `MetaResponse`, `to_response`, `load_benchmark` |
@@ -212,17 +231,26 @@ client implements `StructuredClient.generate(prompt) -> ModelAnswer`.
    Groq) and returns a summary plus fact / comparison / multi-hop / not-in-document questions.
    This call uses a large share of Groq's per-minute token budget, so the first question right
    after an upload may wait for the rate limit.
-4. **Ask:** `POST /api/query {question, strategy, generate, sources}`:
+4. **Ask:** `POST /api/query {question, strategy, generate, sources, history}`; the browser sends
+   the last 3 answered turns as `history`:
+   - **Plan** (`plan_seconds`): the planner LLM call returns `standalone_question` and
+     `search_queries` (1-3). Cached per (question, history), so Compare mode plans once
+     (`plan_cached`). If planning fails, the question as typed is the only search. Skipped when
+     answer writing is off.
    - `DemoService.retriever(strategy, sources)` builds (and caches) the index over only the
-     selected files and returns the top 5 passages (`retrieval_seconds`).
-   - The LLM answers from them only (`answer_seconds`), with `evidence` found / partial /
+     selected files; every search keeps its top 5 and the lists are merged round-robin without
+     duplicates, up to 10 passages (`retrieval_seconds`).
+   - The LLM answers the complete question from them (`answer_seconds`), with the conversation as
+     context only, allowed to compute from cited numbers, with `evidence` found / partial /
      not_found. `citations.py` maps cited numbers to real passages and removes uncited claims
      (downgrading found to partial, or to not_found if nothing is left).
    - If evidence is not `found` and the document has passages the first call did not see, the LLM
      is asked again with `document_passages` (whole document up to 10k chars). The better of the
      two answers is shown (`answered_from`: passages or document; `fallback.seconds`).
-   - A Groq 429 that asks for a wait of ≤30 s is waited out once and retried; the wait is returned
-     as `waited_seconds` and excluded from all timings. A longer or repeated outage is `error`
+   - A Groq 429 is waited out (as long as `retry-after` says) and retried, while the question's
+     total wait stays ≤45 s; the wait is returned as `waited_seconds` and excluded from all
+     timings. `strategy_seconds` = retrieve + answer + whole-document read: the part that
+     depends on the strategy, which Compare mode ranks. A longer or repeated outage is `error`
      (retrieval is still shown), or a `fallback.error` with the first answer kept.
 5. **Compare mode** (browser): asks the same question with each of the three strategies, one after
    another, and shows a timing table (retrieve, answer, whole document, total, result).
@@ -245,8 +273,10 @@ measured numbers, builds the same retrievers, and scores them against the golden
 - `Answer`: `evidence, claims → Citation(source_filename, page_number, chunk_index, quote), missing,
   dropped_source_ids`.
 - `DemoResult`: `question, strategy, retrieved, answer | None, error | None, retrieval_seconds,
-  answer_seconds, fallback: Fallback | None, seconds, waited_seconds`, plus `status` and
-  `answered_from`.
+  answer_seconds, fallback: Fallback | None, seconds, waited_seconds, standalone_question,
+  search_queries, plan_seconds, plan_cached`, plus `status`, `answered_from`, `strategy_seconds`.
+- `Exchange`: one earlier turn, `question, answer` (the conversation history).
+- `QueryPlan` (planner output): `standalone_question, search_queries`.
 - `Fallback`: `passages_read, total_passages, seconds, first_status, used, error`, `truncated`.
 - `GoldenQuestion`: id, question, type (`factual | numeric | comparative | multi_hop`), relevance
   (`any | all`), spans of `(source pdf, page, verbatim quote)`.
@@ -259,7 +289,7 @@ measured numbers, builds the same retrievers, and scores them against the golden
 
 | Service | Used for | Cost |
 |---|---|---|
-| **Groq** (`openai/gpt-oss-120b`, reasoning effort low): default | answers (1 call, or 2 with the whole-document fallback) and source guides (1 call per upload) | free tier: ~1,000 requests/day, **8,000 tokens/min**. A passages call is ~2k tokens, a whole-document call ~3.5k |
+| **Groq** (`openai/gpt-oss-120b`, reasoning effort low): default | per question: 1 small planning call + 1 answer call (+1 whole-document call on a miss); 1 guide call per upload | free tier: ~1,000 requests/day, **8,000 tokens/min**. Planning ~1k tokens, a passages call ~3k, a whole-document call ~4k, so back-to-back questions often wait a few seconds (shown, not counted) |
 | Google Gemini (`gemini-3.6-flash`): `LLM_PROVIDER=gemini` | same | free tier: **20 requests/day** |
 | Hugging Face Hub | one-time download of `BAAI/bge-small-en-v1.5` and `cross-encoder/ms-marco-MiniLM-L-6-v2` | free |
 | arXiv | one-time download of the 18 benchmark PDFs (`make corpus`) | free |
@@ -274,9 +304,12 @@ API restarts.
 | `/api/sources` | GET | sources in upload order with guide status, summary, case studies |
 | `/api/sources` | POST | multipart `file` (.pdf/.docx/.txt/.md/.png/.jpg/.jpeg, ≤20 MB) → `SourceOut` |
 | `/api/sources/{filename}` | DELETE | remove a source (204; 404 if unknown) |
-| `/api/query` | POST | `{question, strategy="hybrid+rerank", generate=true, sources=[...]}` → `QueryResponse` (status, answered_from, claims, sources, missing, step timings, fallback, passages, waited_seconds); 422 for an unknown strategy or no selected source |
+| `/api/query` | POST | `{question, strategy="hybrid+rerank", generate=true, sources=[...], history=[{question, answer}]}` → `QueryResponse` (status, answered_from, claims, sources, missing, standalone_question, search_queries, step timings incl. plan_seconds and strategy_seconds, fallback, passages, waited_seconds); 422 for an unknown strategy, no selected source, or more than 20 history turns |
 
-**Known limitations:** on a document of only 1–2 passages, BM25 scores every word at zero, so
+**Known limitations:** the whole-document read is capped at ~10k characters to fit Groq's free
+tier, so on a long booklet it reads the best-ranked passages, not every page; a calculation that
+needs values scattered over many pages can still miss some (raise `FALLBACK_MAX_CHARS` on a paid
+tier or with Gemini). On a document of only 1–2 passages, BM25 scores every word at zero, so
 keyword search returns nothing and the answer always comes from the whole-document read. Tables
 without ruling lines are not detected as tables (their text is still read, cell by cell).
 
@@ -306,8 +339,9 @@ Without it, text uploads work; OCR tests skip themselves.
 Copy `.env.example` to `.env` and set `GROQ_API_KEY` (or `GROQ_KEY`). `LLM_PROVIDER` picks the
 LLM (`groq`, the default, or `gemini`, which needs `GEMINI_API_KEY`). The API keys are the only
 secrets; `.env` is gitignored. Other settings have defaults in `app/core/config.py` and can be
-overridden by an environment variable of the same name in upper case, notably `TOP_K` (5),
-`FALLBACK_MAX_CHARS` (10,000), `RATE_LIMIT_MAX_WAIT_SECONDS` (30), chunk size/overlap and model
+overridden by an environment variable of the same name in upper case, notably `TOP_K` (5 per
+search), `MAX_PASSAGES` (10), `QUERY_PLANNING` (true), `HISTORY_TURNS` (3),
+`FALLBACK_MAX_CHARS` (10,000), `RATE_LIMIT_MAX_WAIT_SECONDS` (45), chunk size/overlap and model
 names.
 
 Frontend: `NEXT_PUBLIC_API_URL` (default `http://localhost:8000`). Public by design; never a secret.

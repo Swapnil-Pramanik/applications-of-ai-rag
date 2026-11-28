@@ -25,12 +25,19 @@ from ui.service import (
 RESULTS_DIR = Path(__file__).resolve().parents[1] / "eval" / "results"
 
 
+class ExchangeIn(BaseModel):
+    question: str = Field(max_length=1000)
+    answer: str = Field(max_length=4000)
+
+
 class QueryRequest(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
     strategy: str = DEFAULT_STRATEGY
     generate: bool = True
     # Filenames to answer from. Only these sources are searched.
     sources: list[str] = Field(min_length=1)
+    # Earlier turns of this conversation, oldest first (the service uses the last few).
+    history: list[ExchangeIn] = Field(default_factory=list, max_length=20)
 
 
 class Passage(BaseModel):
@@ -84,6 +91,13 @@ class QueryResponse(BaseModel):
     seconds: float
     # Time spent waiting out the LLM's rate limit; not included in `seconds`.
     waited_seconds: float
+    # Query planning: the complete question and the searches the strategy ran.
+    standalone_question: str
+    search_queries: list[str]
+    plan_seconds: float
+    plan_cached: bool
+    # Retrieval + answer + whole-document read: the part that depends on the strategy.
+    strategy_seconds: float
 
 
 def to_response(result: DemoResult) -> QueryResponse:
@@ -142,6 +156,11 @@ def to_response(result: DemoResult) -> QueryResponse:
         ],
         seconds=round(result.seconds, 3),
         waited_seconds=round(result.waited_seconds, 1),
+        standalone_question=result.standalone_question,
+        search_queries=list(result.search_queries),
+        plan_seconds=round(result.plan_seconds, 3),
+        plan_cached=result.plan_cached,
+        strategy_seconds=round(result.strategy_seconds, 3),
     )
 
 

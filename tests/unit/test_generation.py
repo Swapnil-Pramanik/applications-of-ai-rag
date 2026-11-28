@@ -120,11 +120,32 @@ def test_the_model_has_no_field_for_its_own_knowledge() -> None:
     assert set(ModelAnswer.model_fields) == {"evidence", "claims", "missing"}
 
 
-def test_the_prompt_forbids_own_knowledge_and_explains_table_rows() -> None:
+def test_the_prompt_forbids_outside_facts_but_allows_reasoning() -> None:
     from app.generation.prompts import SYSTEM_INSTRUCTION
 
-    assert "Never answer from your own knowledge" in SYSTEM_INSTRUCTION
+    assert "Never bring in outside facts" in SYSTEM_INSTRUCTION
+    assert "percentages" in SYSTEM_INSTRUCTION and "show" in SYSTEM_INSTRUCTION
     assert "column: value" in SYSTEM_INSTRUCTION
+
+
+def test_the_conversation_is_context_never_a_source() -> None:
+    from app.generation.schema import Exchange
+
+    history = [Exchange("How many research credits?", "Research work totals 20 credits.")]
+    prompt = build_prompt("So what percentage is that?", CHUNKS, history)
+    assert prompt.index("CONVERSATION SO FAR (context only, not a source)") < prompt.index(
+        "SOURCES:"
+    )
+    assert "Research work totals 20 credits." in prompt
+    assert "CONVERSATION" not in build_prompt("q", CHUNKS)
+
+
+def test_generate_answer_passes_the_history_to_the_model() -> None:
+    from app.generation.schema import Exchange
+
+    stub = StubClient(ModelAnswer(evidence="found", claims=[ModelClaim(text="A.", source_ids=[1])]))
+    generate_answer("q", CHUNKS, client=stub, history=[Exchange("earlier", "answer")])
+    assert "User: earlier" in stub.prompts[0]
 
 
 def test_found_with_no_claims_becomes_not_found() -> None:
@@ -287,3 +308,14 @@ def test_the_request_is_bounded_by_a_timeout_and_capped_retries() -> None:
     assert options.timeout == int(settings.gemini_timeout_seconds * 1000)
     assert options.retry_options is not None
     assert options.retry_options.attempts == settings.gemini_retry_attempts
+
+
+def test_model_internal_citation_markers_are_stripped_from_claims() -> None:
+    answer = assemble(
+        ModelAnswer(
+            evidence="found",
+            claims=[ModelClaim(text="Total is 20【4†L5-L6】【6†L5-L6】.", source_ids=[1])],
+        ),
+        CHUNKS,
+    )
+    assert answer.claims[0].text == "Total is 20."
