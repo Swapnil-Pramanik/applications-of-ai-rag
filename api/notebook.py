@@ -1,6 +1,6 @@
 """The notebook: uploaded sources, their guides, and source-scoped questions.
 
-Wraps `DemoService` (search algorithm, then LLM answer) and adds what a
+Wraps `DemoService` (retrieve, answer, whole-document fallback) and adds what a
 NotebookLM-style app needs on top: per-source guides written in the
 background, and removal. State is in memory; a restart empties the notebook.
 """
@@ -17,7 +17,6 @@ from app.generation.gemini import GenerationUnavailableError
 from app.generation.guide import GuideClient, SourceGuide
 from app.generation.llm import guide_client
 from app.ingestion.parsers import parse_document
-from app.search.tree import SearchTree
 from ui.service import DemoResult, DemoService, UploadResult
 
 GuideStatus = Literal["pending", "ready", "failed"]
@@ -55,7 +54,7 @@ class SourceInfo:
             "off_topic",
             "Off-topic",
             OFF_TOPIC_QUESTION,
-            "Not found in the documents; the model answers from general knowledge",
+            "Not in the document: after reading the whole file, it says so",
         )
         if g is None:
             return [off_topic]
@@ -66,14 +65,14 @@ class SourceInfo:
                 "multi_hop",
                 "Multi-hop",
                 g.multi_hop_question,
-                "Needs two separate passages; often only one is found",
+                "Needs two passages; may only be answered after reading the whole document",
             ),
             off_topic,
             CaseStudy(
                 "not_in_document",
                 "Not in document",
                 g.not_in_document_question,
-                "Not found in the documents; the model says so and gives its own answer",
+                "Sounds on-topic but the file never says; reported as not in the document",
             ),
         ]
 
@@ -119,7 +118,7 @@ class NotebookService:
     def add_source(self, path: Path) -> UploadResult:
         """Index the file now; write its guide in the background."""
         # Parse once (OCR is the slow part) and reuse the pages for the guide.
-        pages = parse_document(path, ocr=True)
+        pages = parse_document(path, ocr=True, tables=True)
         result = self._demo.add_document(path, pages=pages)
         self._ocr_pages[result.filename] = result.ocr_pages
         text = "\n\n".join(page.text for page in pages)
@@ -146,10 +145,7 @@ class NotebookService:
         self._guides.pop(filename, None)
         self._ocr_pages.pop(filename, None)
 
-    def tree(self, sources: Collection[str]) -> SearchTree:
-        return self._demo.tree(sources)
-
     def ask(
-        self, question: str, algorithm: str, *, generate: bool, sources: Collection[str]
+        self, question: str, strategy: str, *, generate: bool, sources: Collection[str]
     ) -> DemoResult:
-        return self._demo.ask(question, algorithm, generate=generate, sources=sources)
+        return self._demo.ask(question, strategy, generate=generate, sources=sources)

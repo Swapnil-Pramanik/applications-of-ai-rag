@@ -1,9 +1,9 @@
 // Types mirror api/schemas.py. The API computes everything (titles, footnote
-// numbers, algorithm labels, search costs, case studies); this app only draws it.
+// numbers, strategy labels, step timings, case studies); this app only draws it.
 
-export type Status = "found" | "partial" | "not_found" | "search_only" | "error";
+export type Status = "found" | "partial" | "not_found" | "retrieval_only" | "error";
 
-export type Family = "uninformed" | "informed" | "local";
+export type Family = "uninformed" | "informed" | "reranked";
 
 export interface Passage {
   rank: number;
@@ -22,29 +22,34 @@ export interface Citation {
   quote: string;
 }
 
-export interface SearchStats {
-  nodes_expanded: number;
-  max_frontier: number;
-  total_nodes: number;
-  ms: number;
-  goals_found: number | null;
-  trace: string[];
+export interface Fallback {
+  first_status: "partial" | "not_found";
+  passages_read: number;
+  total_passages: number;
+  truncated: boolean;
+  seconds: number;
+  used: boolean;
+  error: string | null;
 }
 
 export interface QueryResponse {
   question: string;
-  algorithm: string;
-  algorithm_label: string;
+  strategy: string;
+  strategy_label: string;
   family: Family;
+  family_label: string;
   status: Status;
+  answered_from: "passages" | "document" | null;
   claims: { text: string; sources: number[] }[];
   sources: Citation[];
   missing: string | null;
-  general_answer: string | null;
   error: string | null;
-  search: SearchStats;
+  retrieval_seconds: number;
+  answer_seconds: number;
+  fallback: Fallback | null;
   passages: Passage[];
   seconds: number;
+  waited_seconds: number; // rate-limit wait, not included in seconds
 }
 
 export interface CaseStudy {
@@ -64,26 +69,27 @@ export interface Source {
   case_studies: CaseStudy[];
 }
 
-export interface Algorithm {
+export interface Strategy {
   key: string;
   label: string;
   family: Family;
+  family_label: string;
+  blurb: string;
 }
 
 export interface BenchmarkRow {
-  setting: string;
-  algorithm: string;
-  found: number;
-  n: number;
-  mean_expanded: number;
-  mean_frontier: number;
-  median_ms: number;
+  strategy: string;
+  recall_at_5: number;
+  mrr_at_10: number;
+  n_questions: number;
 }
 
 export interface Meta {
   llm: string;
-  algorithms: Algorithm[];
+  strategies: Strategy[];
+  default_strategy: string;
   max_upload_mb: number;
+  fallback_max_chars: number;
   benchmark: BenchmarkRow[];
 }
 
@@ -117,9 +123,9 @@ export function addSource(file: File) {
 export const removeSource = (filename: string) =>
   call<void>(`/api/sources/${encodeURIComponent(filename)}`, { method: "DELETE" });
 
-export const ask = (question: string, algorithm: string, generate: boolean, sources: string[]) =>
+export const ask = (question: string, strategy: string, generate: boolean, sources: string[]) =>
   call<QueryResponse>("/api/query", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ question, algorithm, generate, sources }),
+    body: JSON.stringify({ question, strategy, generate, sources }),
   });

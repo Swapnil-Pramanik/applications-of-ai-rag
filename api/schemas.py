@@ -1,7 +1,7 @@
 """JSON shapes the API returns, and the functions that build them.
 
 Everything the frontend needs is computed here (paper titles, footnote
-numbers, algorithm labels, search costs), so the frontend only draws.
+numbers, strategy labels, step timings), so the frontend only draws.
 """
 
 from __future__ import annotations
@@ -12,15 +12,22 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from api.notebook import GuideStatus, SourceInfo
-from app.search.algorithms import ALGORITHMS
-from ui.service import DemoResult, Status, numbered_claims, paper_title
+from ui.service import (
+    DEFAULT_STRATEGY,
+    STRATEGIES,
+    STRATEGY_BY_KEY,
+    DemoResult,
+    Status,
+    numbered_claims,
+    paper_title,
+)
 
-BENCHMARK_PATH = Path(__file__).resolve().parents[1] / "eval" / "results" / "search-comparison.json"
+RESULTS_DIR = Path(__file__).resolve().parents[1] / "eval" / "results"
 
 
 class QueryRequest(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
-    algorithm: str = "best_first"
+    strategy: str = DEFAULT_STRATEGY
     generate: bool = True
     # Filenames to answer from. Only these sources are searched.
     sources: list[str] = Field(min_length=1)
@@ -48,41 +55,49 @@ class ClaimOut(BaseModel):
     sources: list[int]
 
 
-class SearchOut(BaseModel):
-    nodes_expanded: int
-    max_frontier: int
-    total_nodes: int
-    ms: float
-    goals_found: int | None
-    trace: list[str]
+class FallbackOut(BaseModel):
+    first_status: str
+    passages_read: int
+    total_passages: int
+    truncated: bool
+    seconds: float
+    used: bool
+    error: str | None
 
 
 class QueryResponse(BaseModel):
     question: str
-    algorithm: str
-    algorithm_label: str
+    strategy: str
+    strategy_label: str
     family: str
+    family_label: str
     status: Status
+    answered_from: str | None  # "passages" | "document"
     claims: list[ClaimOut]
     sources: list[Source]
     missing: str | None
-    general_answer: str | None
     error: str | None
-    search: SearchOut
+    retrieval_seconds: float
+    answer_seconds: float
+    fallback: FallbackOut | None
     passages: list[Passage]
     seconds: float
+    # Time spent waiting out the LLM's rate limit; not included in `seconds`.
+    waited_seconds: float
 
 
-def to_response(result: DemoResult, total_nodes: int) -> QueryResponse:
+def to_response(result: DemoResult) -> QueryResponse:
     answer = result.answer
-    label, family = ALGORITHMS[result.algorithm]
-    search = result.search
+    strategy = STRATEGY_BY_KEY[result.strategy]
+    fallback = result.fallback
     return QueryResponse(
         question=result.question,
-        algorithm=result.algorithm,
-        algorithm_label=label,
-        family=family,
+        strategy=strategy.key,
+        strategy_label=strategy.label,
+        family=strategy.family,
+        family_label=strategy.family_label,
         status=result.status,
+        answered_from=result.answered_from,
         claims=[
             ClaimOut(text=claim.text, sources=numbers)
             for claim, numbers in (numbered_claims(answer) if answer else [])
@@ -98,15 +113,21 @@ def to_response(result: DemoResult, total_nodes: int) -> QueryResponse:
             for n, c in enumerate(answer.citations if answer else (), start=1)
         ],
         missing=(answer.missing or None) if answer else None,
-        general_answer=(answer.general_answer or None) if answer else None,
         error=result.error,
-        search=SearchOut(
-            nodes_expanded=search.nodes_expanded,
-            max_frontier=search.max_frontier,
-            total_nodes=total_nodes,
-            ms=round(search.seconds * 1000, 2),
-            goals_found=search.goals_found,
-            trace=list(search.trace),
+        retrieval_seconds=round(result.retrieval_seconds, 3),
+        answer_seconds=round(result.answer_seconds, 3),
+        fallback=(
+            FallbackOut(
+                first_status=fallback.first_status,
+                passages_read=fallback.passages_read,
+                total_passages=fallback.total_passages,
+                truncated=fallback.truncated,
+                seconds=round(fallback.seconds, 3),
+                used=fallback.used,
+                error=fallback.error,
+            )
+            if fallback
+            else None
         ),
         passages=[
             Passage(
@@ -120,38 +141,52 @@ def to_response(result: DemoResult, total_nodes: int) -> QueryResponse:
             for rank, chunk in enumerate(result.retrieved, start=1)
         ],
         seconds=round(result.seconds, 3),
+        waited_seconds=round(result.waited_seconds, 1),
     )
 
 
-class AlgorithmOut(BaseModel):
+class StrategyOut(BaseModel):
     key: str
     label: str
     family: str
+    family_label: str
+    blurb: str
 
 
 class BenchmarkRow(BaseModel):
-    setting: str
-    algorithm: str
-    found: int
-    n: int
-    mean_expanded: float
-    mean_frontier: float
-    median_ms: float
+    strategy: str
+    recall_at_5: float
+    mrr_at_10: float
+    n_questions: int
 
 
 class MetaResponse(BaseModel):
     llm: str
-    algorithms: list[AlgorithmOut]
+    strategies: list[StrategyOut]
+    default_strategy: str
     max_upload_mb: int
-    # From `make eval-search`; empty until it has been run.
+    fallback_max_chars: int
+    # Retrieval quality on the 60-question benchmark (from `make eval-ablation`).
     benchmark: list[BenchmarkRow]
 
 
-def load_benchmark(path: Path = BENCHMARK_PATH) -> list[BenchmarkRow]:
-    if not path.exists():
-        return []
-    rows = json.loads(path.read_text(encoding="utf-8"))
-    return [BenchmarkRow.model_validate(row) for row in rows]
+def load_benchmark(results_dir: Path = RESULTS_DIR) -> list[BenchmarkRow]:
+    """Recall@5 and MRR@10 for each app strategy, from the committed ablation results."""
+    rows = []
+    for strategy in STRATEGIES:
+        path = results_dir / f"retrieval-{strategy.key.replace('+', '-')}-cs600-co90.json"
+        if not path.exists():
+            continue
+        scores = json.loads(path.read_text(encoding="utf-8"))["scores"]
+        rows.append(
+            BenchmarkRow(
+                strategy=strategy.key,
+                recall_at_5=scores["recall_at_k"]["5"],
+                mrr_at_10=scores["mrr_at_k"]["10"],
+                n_questions=scores["n_questions"],
+            )
+        )
+    return rows
 
 
 class CaseStudyOut(BaseModel):

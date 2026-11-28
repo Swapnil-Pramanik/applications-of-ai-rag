@@ -1,0 +1,44 @@
+import type { QueryResponse } from "@/lib/api";
+
+const s = (x: number) => `${x.toFixed(x < 0.1 ? 2 : 1)} s`;
+
+/** One quiet line: what ran for this answer and how long each step took. */
+export default function Steps({ result }: { result: QueryResponse }) {
+  const fb = result.fallback;
+  const parts: { name: string; time?: number; title: string; strong?: boolean }[] = [
+    { name: `Retrieve top ${result.passages.length}`, time: result.retrieval_seconds, title: result.strategy_label },
+  ];
+  if (result.status !== "retrieval_only" && !(result.status === "error" && result.answer_seconds === 0)) {
+    parts.push({ name: "Answer from passages", time: result.answer_seconds, title: "LLM call with the top passages" });
+  }
+  if (fb) {
+    parts.push({
+      name: `Read whole document (${fb.passages_read}${fb.truncated ? ` of ${fb.total_passages}` : ""} passages)`,
+      time: fb.seconds,
+      title: "The top passages did not answer, so the LLM was asked again with the whole document",
+      strong: true,
+    });
+  }
+  return (
+    <p className="text-xs text-muted">
+      <span className="font-medium text-ink">{result.strategy_label}</span>
+      <span className="text-faint"> · {result.family_label}</span>
+      {parts.map((p) => (
+        <span key={p.name} title={p.title} className={p.strong ? "text-ink" : undefined}>
+          {" "}
+          · {p.name} {p.time !== undefined && <span className="tabular-nums">{s(p.time)}</span>}
+        </span>
+      ))}
+      <span className="font-medium text-ink">
+        {" "}
+        · total <span className="tabular-nums">{s(result.seconds)}</span>
+      </span>
+      {result.waited_seconds > 0 && (
+        <span className="text-faint" title="Groq's free tier allows about 8,000 tokens a minute">
+          {" "}
+          (plus {Math.round(result.waited_seconds)} s waiting for the LLM rate limit, not counted)
+        </span>
+      )}
+    </p>
+  );
+}

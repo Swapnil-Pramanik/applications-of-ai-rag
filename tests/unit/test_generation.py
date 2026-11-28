@@ -106,19 +106,25 @@ def test_a_supported_answer_carries_citations_built_from_our_records() -> None:
     assert citation.vector_id == 0
 
 
-def test_not_found_carries_the_models_own_answer_instead_of_refusing() -> None:
+def test_not_found_is_passed_through_with_what_is_missing() -> None:
     answer = assemble(
-        ModelAnswer(
-            evidence="not_found",
-            missing="No source gives the training cost.",
-            general_answer="Roughly a few thousand dollars of GPU time.",
-        ),
-        CHUNKS,
+        ModelAnswer(evidence="not_found", missing="No source gives the training cost."), CHUNKS
     )
     assert answer.evidence == "not_found"
     assert answer.claims == ()
     assert answer.missing == "No source gives the training cost."
-    assert answer.general_answer.startswith("Roughly")
+
+
+def test_the_model_has_no_field_for_its_own_knowledge() -> None:
+    """Answers come only from the sources: the schema cannot carry anything else."""
+    assert set(ModelAnswer.model_fields) == {"evidence", "claims", "missing"}
+
+
+def test_the_prompt_forbids_own_knowledge_and_explains_table_rows() -> None:
+    from app.generation.prompts import SYSTEM_INSTRUCTION
+
+    assert "Never answer from your own knowledge" in SYSTEM_INSTRUCTION
+    assert "column: value" in SYSTEM_INSTRUCTION
 
 
 def test_found_with_no_claims_becomes_not_found() -> None:
@@ -141,18 +147,6 @@ def test_an_uncited_claim_is_removed_and_the_answer_downgraded_to_partial() -> N
     assert answer.evidence == "partial"
     assert [c.text for c in answer.claims] == ["They used Adam."]
     assert answer.dropped_source_ids == (9,)
-
-
-def test_a_general_answer_is_dropped_when_the_sources_fully_answer() -> None:
-    answer = assemble(
-        ModelAnswer(
-            evidence="found",
-            claims=[ModelClaim(text="A.", source_ids=[1])],
-            general_answer="Should not be shown.",
-        ),
-        CHUNKS,
-    )
-    assert answer.general_answer == ""
 
 
 def test_the_lenient_policy_keeps_the_claim_but_still_records_the_drop() -> None:

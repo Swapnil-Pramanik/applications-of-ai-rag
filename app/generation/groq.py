@@ -112,9 +112,14 @@ class GroqClient:
                 message = response.json()["error"]["message"]
             except (ValueError, KeyError, TypeError):
                 message = response.text[:200]
+            try:
+                retry_after: float | None = float(response.headers["retry-after"])
+            except (KeyError, ValueError):
+                retry_after = None
             raise GenerationUnavailableError(
                 f"Groq request failed ({response.status_code}): {message}",
                 status_code=response.status_code,
+                retry_after=retry_after,
             )
         try:
             content: str = response.json()["choices"][0]["message"]["content"] or ""

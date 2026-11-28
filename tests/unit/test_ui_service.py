@@ -1,8 +1,8 @@
-"""The notebook's decision logic (search, then answer), tested without models or an LLM.
+"""The notebook's decision logic (retrieve, answer, whole-document fallback), without models.
 
-Uses BFS and DFS (no embedding needed) and a constant-vector embedder stub for
-the informed algorithms; the LLM is a stub that goes in through the same
-parameter production uses.
+The keyword (BM25) strategy needs no model; the others get a constant-vector
+embedder stub and a fixed-score reranker. The LLM is a stub that returns a
+scripted sequence of answers, so the fallback path can be driven step by step.
 """
 
 from __future__ import annotations
@@ -17,9 +17,11 @@ from app.generation.gemini import GenerationUnavailableError
 from app.generation.schema import Answer, Citation, Claim, ModelAnswer, ModelClaim
 from app.ingestion.embedder import Embedder
 from app.ingestion.pipeline import EmbeddedChunk
-from app.search.algorithms import ALGORITHMS
+from app.retrieval.reranker import Reranker
+from eval.harness.corpus_index import STRATEGIES as EVAL_STRATEGIES
 from eval.harness.corpus_index import EvalCorpus
 from ui.service import (
+    STRATEGIES,
     DemoService,
     NoSourcesError,
     UploadError,
@@ -42,19 +44,36 @@ def make_corpus() -> EvalCorpus:
     return EvalCorpus(chunks, vectors, 600, 90)
 
 
+FOUND = ModelAnswer(evidence="found", claims=[ModelClaim(text="Beta2 is 0.999.", source_ids=[1])])
+NOT_FOUND = ModelAnswer(evidence="not_found", missing="The passages do not say.")
+PARTIAL = ModelAnswer(
+    evidence="partial",
+    claims=[ModelClaim(text="Adam is used.", source_ids=[1])],
+    missing="The value is not given.",
+)
+
+
 class StubClient:
-    def __init__(self, answer: ModelAnswer | None = None, error: Exception | None = None):
-        self._answer = answer or ModelAnswer(
-            evidence="found", claims=[ModelClaim(text="Beta2 is 0.999.", source_ids=[1])]
-        )
+    """Returns the scripted answers in order (the last one repeats), or raises."""
+
+    def __init__(
+        self,
+        *answers: ModelAnswer,
+        error: Exception | None = None,
+        fail_on_call: int | None = None,
+    ):
+        self._answers = list(answers) or [FOUND]
         self._error = error
+        self._fail_on_call = fail_on_call
         self.calls = 0
+        self.prompts: list[str] = []
 
     def generate(self, prompt: str) -> ModelAnswer:
         self.calls += 1
-        if self._error is not None:
+        self.prompts.append(prompt)
+        if self._error is not None and self._fail_on_call in (None, self.calls):
             raise self._error
-        return self._answer
+        return self._answers[min(self.calls, len(self._answers)) - 1]
 
 
 class OnesModel:
@@ -68,67 +87,145 @@ def ones_embedder() -> Embedder:
     return Embedder(model=OnesModel())  # type: ignore[arg-type]
 
 
-def service(client: StubClient | None = None) -> DemoService:
-    return DemoService(make_corpus(), client=client or StubClient(), embedder=ones_embedder())
+class FixedReranker(Reranker):
+    """Every passage gets the same cross-encoder score."""
+
+    def __init__(self, score: float = 5.0):
+        super().__init__(model=object())
+        self._score = score
+
+    def score(self, query: str, texts: list[str]) -> list[float]:
+        return [self._score] * len(texts)
+
+
+def service(client: StubClient | None = None, top_k: int = 1, **kwargs: object) -> DemoService:
+    return DemoService(
+        make_corpus(),
+        client=client or StubClient(),
+        embedder=ones_embedder(),
+        reranker=FixedReranker(),
+        top_k=top_k,
+        **kwargs,  # type: ignore[arg-type]
+    )
 
 
 QUESTION = "adam beta2 default"
 
 
-def test_a_found_answer_has_citations_and_search_costs() -> None:
-    result = service().ask(QUESTION, "bfs")
+# --- the strategies --------------------------------------------------------
 
-    assert result.status == "found"
-    assert result.answer is not None and result.answer.citations
-    assert result.retrieved and result.search.nodes_expanded > 0
+
+def test_three_strategies_one_per_category_all_measured_by_the_eval() -> None:
+    assert [s.family for s in STRATEGIES] == ["uninformed", "informed", "reranked"]
+    assert {s.key for s in STRATEGIES} <= set(EVAL_STRATEGIES)
+
+
+@pytest.mark.parametrize("strategy", [s.key for s in STRATEGIES])
+def test_every_strategy_retrieves_and_answers(strategy: str) -> None:
+    result = service().ask(QUESTION, strategy)
+    assert result.status == "found" and result.answered_from == "passages"
+    assert len(result.retrieved) == 1
+    assert result.retrieval_seconds >= 0 and result.answer_seconds >= 0
+
+
+def test_an_unknown_strategy_is_rejected() -> None:
+    with pytest.raises(ValueError, match="unknown strategy"):
+        service().ask(QUESTION, "bfs")
+
+
+def test_retrievers_are_built_once_per_strategy_and_selection() -> None:
+    svc = service()
+    assert svc.retriever("sparse") is svc.retriever("sparse")
+    assert svc.retriever("sparse", ["1412.6980.pdf"]) is not svc.retriever("sparse")
+
+
+# --- answering and the whole-document fallback ------------------------------
+
+
+def test_a_found_answer_makes_one_llm_call() -> None:
+    client = StubClient(FOUND)
+    result = service(client).ask(QUESTION, "sparse")
+
+    assert result.status == "found" and result.fallback is None
+    assert client.calls == 1
     assert result.retrieved[0].source_filename == "1412.6980.pdf"
 
 
-def test_not_found_is_reported_with_the_models_own_answer_not_refused() -> None:
-    client = StubClient(
-        ModelAnswer(evidence="not_found", missing="not stated", general_answer="Probably 0.999.")
-    )
-    result = service(client=client).ask(QUESTION, "best_first")
+def test_when_the_passages_miss_the_whole_document_is_read() -> None:
+    client = StubClient(NOT_FOUND, FOUND)
+    result = service(client).ask(QUESTION, "sparse")
+
+    assert client.calls == 2
+    assert result.status == "found" and result.answered_from == "document"
+    assert result.fallback is not None and result.fallback.used
+    assert result.fallback.first_status == "not_found"
+    assert (result.fallback.passages_read, result.fallback.total_passages) == (3, 3)
+    # The second prompt carries every passage of the document.
+    assert all(text in client.prompts[1] for _, text in TEXTS)
+
+
+def test_not_in_the_document_even_after_reading_it_all() -> None:
+    client = StubClient(NOT_FOUND, NOT_FOUND)
+    result = service(client).ask(QUESTION, "sparse")
 
     assert result.status == "not_found"
-    assert client.calls == 1
-    assert result.answer is not None and result.answer.general_answer == "Probably 0.999."
+    assert result.answer is not None and result.answer.missing
 
 
-def test_search_only_mode_spends_no_llm_call() -> None:
-    client = StubClient()
-    result = service(client=client).ask(QUESTION, "dfs", generate=False)
+def test_a_partial_first_answer_is_kept_when_the_document_does_no_better() -> None:
+    client = StubClient(PARTIAL, NOT_FOUND)
+    result = service(client).ask(QUESTION, "sparse")
 
-    assert result.status == "search_only"
-    assert client.calls == 0
-    assert result.retrieved
+    assert result.status == "partial" and result.answered_from == "passages"
+    assert result.fallback is not None and not result.fallback.used
 
 
-def test_a_quota_error_is_an_error_and_keeps_the_search() -> None:
+def test_no_second_call_when_the_passages_already_are_the_whole_document() -> None:
+    client = StubClient(NOT_FOUND)
+    # Dense search returns every passage when k exceeds the document (BM25 skips zero scores).
+    result = service(client, top_k=5).ask(QUESTION, "dense")
+
+    assert client.calls == 1 and result.fallback is None
+    assert result.status == "not_found"
+
+
+def test_a_long_document_is_cut_to_its_best_passages_in_reading_order() -> None:
+    svc = service(fallback_max_chars=110)  # room for two of the three passages
+    passages, total = svc.document_passages(QUESTION)
+
+    assert total == 3 and len(passages) == 2
+    assert [p.vector_id for p in passages] == sorted(p.vector_id for p in passages)
+    assert sum(len(p.text) for p in passages) <= 110
+
+
+def test_a_failed_fallback_keeps_the_first_answer_and_says_why() -> None:
+    client = StubClient(
+        PARTIAL, error=GenerationUnavailableError("quota", status_code=429), fail_on_call=2
+    )
+    result = service(client).ask(QUESTION, "sparse")
+
+    assert result.status == "partial"
+    assert result.fallback is not None and result.fallback.error is not None
+    assert "rate limit" in result.fallback.error
+    assert result.answered_from == "passages"
+
+
+def test_an_llm_outage_is_an_error_and_keeps_retrieval() -> None:
     client = StubClient(error=GenerationUnavailableError("quota", status_code=429))
-    result = service(client=client).ask(QUESTION, "bfs")
+    result = service(client).ask(QUESTION, "sparse")
 
     assert result.status == "error"
-    assert result.error is not None and "quota" in result.error
+    assert result.error is not None and "rate limit" in result.error
     assert result.retrieved
 
 
-@pytest.mark.parametrize("algorithm", list(ALGORITHMS))
-def test_every_algorithm_runs_through_the_service(algorithm: str) -> None:
-    result = service().ask(QUESTION, algorithm, generate=False)
-    assert result.algorithm == algorithm
-    assert 0 < len(result.retrieved) <= 3
+def test_retrieval_only_mode_spends_no_llm_call() -> None:
+    client = StubClient()
+    result = service(client).ask(QUESTION, "sparse", generate=False)
 
-
-def test_an_unknown_algorithm_is_rejected() -> None:
-    with pytest.raises(ValueError, match="unknown algorithm"):
-        service().ask(QUESTION, "dijkstra")
-
-
-def test_trees_are_built_once_per_selection() -> None:
-    svc = service()
-    assert svc.tree() is svc.tree()
-    assert svc.tree(["1412.6980.pdf"]) is not svc.tree()
+    assert result.status == "retrieval_only" and result.answered_from is None
+    assert client.calls == 0
+    assert result.retrieved
 
 
 def test_claims_sharing_a_source_share_its_footnote_number() -> None:
@@ -142,14 +239,19 @@ def test_claims_sharing_a_source_share_its_footnote_number() -> None:
     assert [numbers for _, numbers in numbered_claims(answer)] == [[1], [1, 2]]
 
 
+# --- uploads and source selection ----------------------------------------
+
+
 def uploading_service() -> DemoService:
-    return DemoService(make_corpus(), client=StubClient(), embedder=ones_embedder())
+    return DemoService(
+        make_corpus(), client=StubClient(), embedder=ones_embedder(), reranker=FixedReranker()
+    )
 
 
 def test_an_uploaded_document_becomes_searchable(tmp_path: Path) -> None:
     demo = uploading_service()
     before = demo.chunk_count
-    demo.tree()  # built before the upload; must not be reused after it
+    demo.retriever("sparse")  # built before the upload; must not be reused after it
     doc = tmp_path / "notes.txt"
     doc.write_text("the zebrafish optimizer uses a learning rate of 0.42", encoding="utf-8")
 
@@ -158,7 +260,7 @@ def test_an_uploaded_document_becomes_searchable(tmp_path: Path) -> None:
     assert result.filename == "notes.txt" and result.chunks >= 1
     assert demo.chunk_count == before + result.chunks
     assert demo.uploaded == ["notes.txt"]
-    top = demo.ask("zebrafish optimizer", "bfs", generate=False).retrieved[0]
+    top = demo.ask("zebrafish optimizer", "sparse", generate=False).retrieved[0]
     assert top.source_filename == "notes.txt"
     # Vector ids continue after the corpus rather than colliding with it.
     assert top.vector_id >= len(TEXTS)
@@ -191,17 +293,17 @@ def test_questions_search_only_the_selected_sources() -> None:
     corpus = EvalCorpus(chunks, np.ones((6, settings.embedding_dim), dtype="float32"), 600, 90)
     demo = DemoService(corpus, client=StubClient(), embedder=ones_embedder())
 
-    only_b = demo.ask("optimizer", "bfs", generate=False, sources=["b.txt"])
+    only_b = demo.ask("optimizer", "sparse", generate=False, sources=["b.txt"])
     assert {c.source_filename for c in only_b.retrieved} == {"b.txt"}
-    both = demo.ask("optimizer", "bfs", generate=False)
+    both = demo.ask("optimizer", "sparse", generate=False)
     assert {c.source_filename for c in both.retrieved} == {"a.txt", "b.txt"}
 
 
 def test_asking_with_no_matching_source_is_an_error() -> None:
     with pytest.raises(NoSourcesError):
-        service().ask("adam", "bfs", generate=False, sources=["missing.pdf"])
+        service().ask("adam", "sparse", generate=False, sources=["missing.pdf"])
     with pytest.raises(NoSourcesError):
-        DemoService(EvalCorpus.empty()).ask("adam", "bfs", generate=False)
+        DemoService(EvalCorpus.empty()).ask("adam", "sparse", generate=False)
 
 
 def test_a_removed_source_is_no_longer_searched(tmp_path: Path) -> None:
@@ -211,7 +313,47 @@ def test_a_removed_source_is_no_longer_searched(tmp_path: Path) -> None:
     demo.add_document(doc)
     demo.remove_document("notes.txt")
     assert demo.uploaded == [] and "notes.txt" not in demo.chunk_counts()
-    top = demo.ask("zebrafish optimizer", "bfs", generate=False).retrieved
+    top = demo.ask("zebrafish optimizer", "sparse", generate=False).retrieved
     assert all(c.source_filename != "notes.txt" for c in top)
     with pytest.raises(KeyError):
         demo.remove_document("notes.txt")
+
+
+def test_the_first_upload_loads_the_reranker_so_timings_stay_fair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loaded: list[str] = []
+
+    class CountingReranker(FixedReranker):
+        def __init__(self) -> None:
+            super().__init__()
+            loaded.append("reranker")
+
+    monkeypatch.setattr("ui.service.Reranker", CountingReranker)
+    demo = DemoService(make_corpus(), client=StubClient(), embedder=ones_embedder())
+    doc = tmp_path / "notes.txt"
+    doc.write_text("zebrafish optimizer", encoding="utf-8")
+    demo.add_document(doc)
+    demo.ask("zebrafish", "hybrid+rerank", generate=False)
+    assert loaded == ["reranker"]  # once, at upload, and reused by the question
+
+
+def test_a_short_rate_limit_is_waited_out_once_and_not_counted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    slept: list[float] = []
+    monkeypatch.setattr("ui.service.time.sleep", slept.append)
+    limit = GenerationUnavailableError("busy", status_code=429, retry_after=7.0)
+    client = StubClient(FOUND, error=limit, fail_on_call=1)
+    result = service(client).ask(QUESTION, "sparse")
+
+    assert result.status == "found" and client.calls == 2
+    assert slept == [7.5] and result.waited_seconds == 7.5
+    assert result.seconds < 7.5  # the wait is not part of the measured time
+
+
+def test_a_long_rate_limit_is_reported_not_waited(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ui.service.time.sleep", lambda _s: pytest.fail("should not wait"))
+    limit = GenerationUnavailableError("busy", status_code=429, retry_after=600.0)
+    result = service(StubClient(error=limit)).ask(QUESTION, "sparse")
+    assert result.status == "error" and result.waited_seconds == 0

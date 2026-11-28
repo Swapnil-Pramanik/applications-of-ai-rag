@@ -44,12 +44,11 @@ Evidence = Literal["found", "partial", "not_found"]
 class ModelAnswer(BaseModel):
     """The structured output schema handed to the LLM.
 
-    The model never refuses outright. It says how well the passages the search
-    returned cover the question (`evidence`), answers from them with citations
-    (`claims`), and when they fall short it adds its own best answer in
-    `general_answer`, which the UI labels as not coming from the documents.
-    `evidence` is a fixed set of values rather than free text so the UI can
-    rely on it.
+    The model answers only from the numbered SOURCES (never from its own
+    knowledge), says how well they cover the question (`evidence`), and cites
+    each claim. `not_found` is what triggers the whole-document fallback in
+    `ui/service.py`. `evidence` is a fixed set of values rather than free text
+    so the service can rely on it.
     """
 
     evidence: Evidence = Field(
@@ -65,13 +64,6 @@ class ModelAnswer(BaseModel):
     missing: str = Field(
         default="",
         description="When evidence is partial or not_found: one sentence on what the SOURCES lack.",
-    )
-    general_answer: str = Field(
-        default="",
-        description=(
-            "When evidence is partial or not_found: your best answer from general knowledge, "
-            "2-4 sentences. Empty when found."
-        ),
     )
 
 
@@ -107,12 +99,11 @@ class Claim:
 
 @dataclass(frozen=True)
 class Answer:
-    """What the API returns: a cited part from the documents, and/or the model's own answer."""
+    """What the API returns: cited claims from the document, and what (if anything) is missing."""
 
     evidence: Evidence
     claims: tuple[Claim, ...] = ()
     missing: str = ""
-    general_answer: str = ""
     # Kept for observability rather than display: a nonzero count means the
     # model invented source numbers.
     dropped_source_ids: tuple[int, ...] = ()

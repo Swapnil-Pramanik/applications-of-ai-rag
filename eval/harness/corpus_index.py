@@ -31,7 +31,7 @@ import numpy as np
 
 from app.core.config import settings
 from app.core.corpus import CORPUS
-from app.ingestion.embedder import Vector, get_embedder
+from app.ingestion.embedder import Embedder, Vector, get_embedder
 from app.ingestion.index_builder import build_index
 from app.ingestion.pipeline import EmbeddedChunk, ingest_document
 from app.retrieval.base import Retriever
@@ -114,6 +114,7 @@ class EvalCorpus:
         candidate_k: int | None = None,
         rrf_k: int | None = None,
         reranker: Reranker | None = None,
+        embedder: Embedder | None = None,
     ) -> Retriever:
         """One of `STRATEGIES` — the arms of the Day 8 ablation.
 
@@ -134,13 +135,13 @@ class EvalCorpus:
 
         base: Retriever
         if base_name == "dense":
-            base = DenseRetriever(build_index(self.vectors, vector_ids), store)
+            base = DenseRetriever(build_index(self.vectors, vector_ids), store, embedder)
         elif base_name == "sparse":
             base = SparseRetriever(build_bm25(self.texts, vector_ids), store)
         elif base_name == "hybrid":
             base = HybridRetriever(
                 [
-                    DenseRetriever(build_index(self.vectors, vector_ids), store),
+                    DenseRetriever(build_index(self.vectors, vector_ids), store, embedder),
                     SparseRetriever(build_bm25(self.texts, vector_ids), store),
                 ],
                 candidate_k=candidate_k,

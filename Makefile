@@ -1,4 +1,4 @@
-.PHONY: setup api web test lint format typecheck corpus validate-golden eval eval-ablation eval-sweep eval-calibrate eval-ocr eval-search
+.PHONY: setup api web test lint format typecheck corpus validate-golden eval eval-ablation eval-sweep eval-calibrate eval-ocr
 
 setup:
 	uv sync
@@ -58,8 +58,3 @@ eval-calibrate:
 eval-ocr:
 	uv run python -m eval.harness.ocr_ablation
 
-# Compares BFS, DFS, greedy best-first, beam search and hill climbing on the 60
-# benchmark questions (found / nodes expanded / frontier / ms). No API calls.
-# Writes eval/results/search-comparison.md and .json.
-eval-search:
-	uv run python -m eval.harness.search_compare

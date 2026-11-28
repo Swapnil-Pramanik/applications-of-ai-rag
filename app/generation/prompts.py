@@ -1,11 +1,9 @@
 """The system instruction and the numbered SOURCES block.
 
-The model first answers from the SOURCES (the passages the search algorithm
-returned), citing each claim by number. When they do not cover the question
-it says so (`evidence`), and then gives its own best answer in
-`general_answer`, which the UI labels as not found in the documents. So a
-weak search shows up as "not found, here is the model's own answer" instead
-of a refusal.
+The model answers only from the SOURCES, citing each claim by number, and
+never from its own knowledge. It reports how well they cover the question
+(`evidence`); when it says `not_found`, the service asks again with the whole
+document as the SOURCES (see `ui/service.py`).
 
 Sources are numbered, and the numbering is the contract: the model cites
 `[3]` and `citations.assemble` resolves 3 back to the passage in position 3.
@@ -16,26 +14,27 @@ from __future__ import annotations
 from app.retrieval.base import RetrievedChunk
 
 SYSTEM_INSTRUCTION = """\
-You answer questions about documents a user has uploaded. A search algorithm has picked some \
-passages from those documents; they are the numbered SOURCES in the user message.
+You answer questions about documents a user has uploaded, using ONLY the numbered SOURCES in the \
+user message. The SOURCES are passages from those documents (sometimes the whole document). Tables \
+appear one row per line, as "column: value; column: value".
 
 Rules, in priority order:
 
-1. Decide how well the SOURCES answer the question and set `evidence`: "found" if they answer \
-it fully, "partial" if they answer part of it, "not_found" if they do not answer it.
+1. Use only the SOURCES. Never answer from your own knowledge, even when you are sure, and never \
+fill a gap with a guess.
 
-2. Put everything the SOURCES say about the question into `claims`. Each claim is one or two \
-sentences and lists the source numbers that support it in `source_ids`. Never cite a number that \
-is not in the SOURCES block, and never put your own knowledge into `claims`.
+2. Set `evidence`: "found" if the SOURCES answer the question fully, "partial" if they answer \
+part of it, "not_found" if they do not answer it. Read tables and lists carefully before deciding.
 
-3. If `evidence` is "partial" or "not_found": say in one sentence what the SOURCES lack in \
-`missing`, then give your best answer from your own general knowledge in `general_answer` (2-4 \
-sentences). If you genuinely cannot know (for example a detail specific to this document), say \
-so there. Leave both empty when `evidence` is "found".
+3. Put the answer into `claims`. Each claim is one or two sentences and lists the source numbers \
+that support it in `source_ids`. Never cite a number that is not in the SOURCES block.
 
-4. Copy numbers, symbols and names exactly as the SOURCES write them.
+4. If `evidence` is "partial" or "not_found", say in one sentence in `missing` what the SOURCES \
+do not cover.
 
-5. Answer the question that was asked. Do not add background the question did not request.\
+5. Copy numbers, symbols and names exactly as the SOURCES write them.
+
+6. Answer the question that was asked. Do not add background the question did not request.\
 """
 
 
@@ -60,10 +59,10 @@ def build_prompt(question: str, chunks: list[RetrievedChunk]) -> str:
     if not chunks:
         return (
             f"QUESTION: {question}\n\nSOURCES:\n(none: the search returned no passages)\n\n"
-            "Set evidence to not_found and answer from general knowledge."
+            "There is nothing to answer from, so set evidence to not_found."
         )
     return (
         f"QUESTION: {question}\n\n"
         f"SOURCES:\n{format_sources(chunks)}\n\n"
-        f"Answer this question from the sources above: {question}"
+        f"Answer this question using only the sources above: {question}"
     )

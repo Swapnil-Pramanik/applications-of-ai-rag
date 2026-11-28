@@ -56,6 +56,15 @@ def test_http_errors_and_timeouts_are_outages_with_status() -> None:
     with pytest.raises(GenerationUnavailableError, match="rate limit") as caught:
         client.generate("prompt")
     assert caught.value.status_code == 429
+    assert caught.value.retry_after is None
+
+    waiting = httpx.Response(
+        429, headers={"retry-after": "12"}, json={"error": {"message": "rate limit reached"}}
+    )
+    client, _ = client_returning(lambda r: waiting)
+    with pytest.raises(GenerationUnavailableError) as caught:
+        client.generate("prompt")
+    assert caught.value.retry_after == 12.0
 
     def timeout(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("slow", request=request)

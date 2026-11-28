@@ -1,149 +1,127 @@
 # Grounded Notebook — Applications of AI Project
 
-**A NotebookLM-style notebook built around the search algorithms of the AI syllabus.** Upload
-PDFs, Word files, notes or photos of pages, tick which sources to use, pick a search algorithm and
-ask a question. The documents become a **search tree**; the algorithm you pick walks it to find
-the passages that answer you, and the app shows what it cost (nodes expanded, frontier size,
-milliseconds). An LLM then answers from those passages, citing each claim.
+**A NotebookLM-style, RAG-based document search app.** Upload PDFs, Word files, notes or photos
+of pages, tick which sources to use, pick a retrieval strategy and ask. Every answer comes **only
+from your documents**, with each claim cited to a file, page and passage. The model never answers
+from its own knowledge.
 
-| Family | Algorithms | How it picks the next node |
+The retrieval strategies are grouped into three categories, so they can be compared the way the
+AI syllabus compares search strategies:
+
+| Category | Strategy | How it ranks passages |
 |---|---|---|
-| **Uninformed** | Breadth-first (BFS), depth-first (DFS) | fixed order; the goal test is "does this passage contain the question's keywords?" |
-| **Informed** | Greedy best-first, beam search | a heuristic h(n) estimates how promising each branch is |
-| **Local** | Hill climbing (random restarts) | moves to the better neighbouring passage until stuck on a local maximum |
+| **Uninformed** | Keyword search (BM25) | matches the question's words literally; knows nothing about meaning |
+| **Informed** | Semantic search (BGE embeddings + FAISS) | compares meanings, so a paraphrase still matches |
+| **Informed + reranked** (default) | Hybrid + reranker | keyword and semantic lists fused (Reciprocal Rank Fusion), then re-scored by a cross-encoder that reads question and passage together |
 
-**No refusals.** If the passages a search found do not answer the question, the reply says
-*"<algorithm> did not find the answer in your documents"*, says what is missing, and then gives the
-model's own answer under a *"from the model's general knowledge, not your documents"* label.
+**What happens when a strategy misses.** The LLM first answers from the strategy's top 5
+passages. If they don't answer the question, it is asked again with the **whole document** (up to
+~10k characters; a longer document is cut to its best-ranked passages). The answer still comes
+only from the document, but it costs a second, larger LLM call, so a strategy that retrieves badly
+is visibly **slower**. If the whole document doesn't say either, the reply is *"Your document
+doesn't say this, even after reading the whole document"*.
 
-**Compare mode** runs all five algorithms on the same question (search only, no extra LLM calls)
-and shows their costs side by side.
+**Comparing speed.** Every reply shows the time for each step (retrieve, answer from passages,
+whole-document read) and the total. *Compare all three* runs the same question through each
+strategy in turn and shows the timings side by side. Rate-limit waits (Groq's free tier) are
+reported separately and never counted.
 
-**Nothing is trained or fine-tuned.** The BGE embedding model and the LLM are used as-is. The 18
-ML papers in `data/papers/` are not training data: they are the **benchmark** the algorithms are
-measured on (60 hand-verified questions, below). The app never shows them; it only searches what
-you upload.
+**Tables.** Plain PDF text extraction reads a table cell by cell, so values lose their columns.
+Uploads are parsed with table detection: each ruled table row becomes one line like
+`Module: III; Topics: Hacks and heuristics; Lecture hours: 6`. Word tables (previously dropped
+entirely) are handled the same way. Scanned pages and photos are read by OCR.
 
-Adversarial search (minimax, alpha-beta) is deliberately **not** included: it needs two players
-with opposing goals, and answering a question about a document has no opponent.
+**Nothing is trained or fine-tuned.** The embedding model, the cross-encoder and the LLM are used
+as-is. The 18 ML papers in `data/papers/` are not training data: they are the **benchmark** the
+strategies are measured on (60 hand-verified questions, below). The app never shows them.
 
-## How we know it works: 60 human-verified questions over 18 ML papers
+## How we know it works: measured on 18 ML papers (60 human-verified questions, 600/90 chunking)
 
-`make eval-search` (no LLM calls, fully repeatable). *Found* = the 5 passages the search returns
-contain the verified supporting text for the question.
+Retrieval only (`make eval-ablation`): does the strategy's top 5 contain the verified answer text?
+The three app strategies are in bold; the other arms are kept for comparison.
 
-**Searching one document** (the paper the question is about, the normal notebook use):
+| Retriever | Category | R@1 | **R@5** | R@10 | MRR@10 | nDCG@10 | Multi-hop R@5 |
+|---|---|---|---|---|---|---|---|
+| **sparse (BM25)** | uninformed | 0.250 | **0.483** | 0.600 | 0.351 | 0.455 | 0.083 |
+| **dense (BGE + FAISS)** | informed | 0.150 | **0.317** | 0.417 | 0.228 | 0.315 | 0.000 |
+| hybrid (RRF) | — | 0.167 | 0.450 | 0.583 | 0.290 | 0.408 | 0.083 |
+| dense + rerank | — | 0.300 | 0.467 | 0.517 | 0.364 | 0.463 | 0.083 |
+| sparse + rerank | — | 0.317 | 0.567 | 0.683 | 0.416 | 0.523 | 0.167 |
+| **hybrid + rerank** | informed + reranked | 0.317 | **0.567** | 0.650 | 0.416 | **0.539** | 0.167 |
 
-| Algorithm | Family | Found | Nodes expanded (mean) | Max frontier (mean) | Time ms (median) |
-|---|---|---|---|---|---|
-| Breadth-first search | uninformed | 33/60 (55%) | 167 | 165 | 0.1 |
-| Depth-first search | uninformed | 33/60 (55%) | 163 | 19 | 0.1 |
-| Greedy best-first search | informed | 33/60 (55%) | 17 | 71 | 6.8 |
-| Beam search (width 3) | informed | 29/60 (48%) | 8 | 26 | 6.4 |
-| Hill climbing (8 restarts) | local | 7/60 (12%) | 28 | 1 | 6.4 |
+What the table says, honestly:
 
-**Searching all 18 documents** (2,664 nodes, 2,277 passages):
+- **The reranked strategy is the best**: its top 5 hold the answer for 57% of questions.
+- **On these papers, keyword search beats semantic search** (48% vs 32%). The benchmark
+  questions reuse the papers' exact terms (model names, numbers), which is where literal matching
+  is strongest and a small 384-dimension embedding blurs. On paraphrased questions semantic search
+  does better; the live GAN-paper test below is one example.
+- **A miss is not a failure for the user any more, just slower**: the whole-document read
+  recovers it. A miss costs a second LLM call.
+- **Multi-hop questions are the weak spot (≤17%)**: they need two passages from different places
+  in the same top 5. The whole-document fallback is what rescues them.
+- Chunking (600 characters, 90 overlap) was chosen by `make eval-sweep`
+  (`eval/results/chunk-sweep.md`).
 
-| Algorithm | Family | Found | Nodes expanded (mean) | Max frontier (mean) | Time ms (median) |
-|---|---|---|---|---|---|
-| Breadth-first search | uninformed | 30/60 (50%) | 2356 | 2277 | 0.8 |
-| Depth-first search | uninformed | 30/60 (50%) | 2302 | 35 | 0.9 |
-| Greedy best-first search | informed | 31/60 (52%) | 36 | 200 | 7.2 |
-| Beam search (width 3) | informed | 26/60 (43%) | 10 | 29 | 6.5 |
-| Hill climbing (8 restarts) | local | 0/60 (0%) | 31 | 1 | 6.3 |
-
-Per-question-type breakdowns are in `eval/results/search-comparison.md`.
-
-What the tables say, honestly:
-
-- **Informed search does the same job with far less work.** Best-first finds as many answers as
-  BFS while expanding about 10× fewer nodes on one document and about 65× fewer on 18.
-- **Uninformed search is only as accurate as it is because it is exhaustive.** When too few
-  passages pass the keyword goal test, BFS/DFS have already expanded the whole tree, and they
-  return the closest misses. That exhaustive scan is what costs 2,356 nodes.
-- **BFS vs DFS is the textbook memory trade.** Same answers, same work, but BFS holds a whole
-  level in its frontier (2,277 nodes) while DFS holds one branch (35).
-- **Beam search is faster but incomplete.** Keeping only 3 nodes per level sometimes prunes the
-  branch holding the answer (26 vs 31 found).
-- **Hill climbing gets stuck on local maxima.** Neighbours are only the passages just before and
-  after, so a random start rarely climbs to the right page. That is the lesson, not a bug.
-- **Wall-clock time favours BFS/DFS on this hardware.** The informed algorithms pay ~6 ms to embed
-  the question; 2,000 keyword checks cost less than that. Nodes expanded is the hardware-
-  independent measure of work. End to end, the LLM call (~1–2 s) dominates either way.
-- **Multi-hop questions are the weak spot for every algorithm** (0–1 of 12): they need two
-  passages from different places in the same top 5.
-- The heuristic weights meaning and keywords equally (0.5/0.5). Weights 0.3–0.7 were also tried on
-  this benchmark and landed within one question of each other; pure meaning (1.0) found only 14/60
-  on 18 documents, which is why keywords are in the heuristic.
-
-### Earlier RAG baseline (eval only, not in the app)
-
-Before the search-algorithm design, the project ranked passages with dense (BGE + FAISS), BM25,
-Reciprocal Rank Fusion and a cross-encoder reranker. That code and its committed results remain
-for comparison (`make eval-ablation`, `eval/results/retrieval-*.json`, `chunk-sweep.md`,
-`abstention-calibration.md`) but the app no longer uses any of it. Its best arm (hybrid + rerank)
-had Recall@5 0.567 over 18 papers; best-first search reaches 0.517 (31/60) with no reranker.
+End-to-end timings with the LLM have not been benchmarked over the 60 questions (that would cost
+~200 rate-limited LLM calls). **TBD.** One live example (GAN paper, *"When generated samples
+become indistinguishable from real data, what does the discriminator output?"*, Groq
+gpt-oss-120b, 2026-11-28): keyword search missed in its top 5 and answered after the
+whole-document read in 1.6 s total; semantic search and hybrid + reranker answered from their
+passages in 0.8 s. A single question is an illustration, not a measurement.
 
 ## Features
 
 | Feature | Status | Where |
 |---|---|---|
 | Notebook UI: ChatGPT-style chat with typed replies, black-and-white design, collapsible Sources and Guide columns, drop-anywhere upload, light + dark | Done | `web/` |
-| Documents as a search tree (notebook → document → 10-page section → page → passage), per selection of sources | Done | `app/search/tree.py`, `DemoService.tree(sources)` |
-| BFS, DFS, greedy best-first, beam search, hill climbing; nodes expanded, max frontier, ms, search trace | Done | `app/search/algorithms.py` |
-| Algorithm picker grouped by family; Compare-all-five mode (search only) | Done | `web/src/components/GuidePanel.tsx`, `CompareTable.tsx` |
-| Answers with per-claim citations; "not found" shows the model's own labelled answer instead of refusing | Done | `app/generation/`, `ChatTurn.tsx` |
-| Search costs line + expandable search path and passages per answer | Done | `SearchStats.tsx`, `Evidence.tsx` |
-| Per-source guide: summary + 4 LLM-written case-study questions (+ fixed off-topic one) | Done | `app/generation/guide.py`, `api/notebook.py` |
-| "Write answers" off switch: search only, no API quota | Done | `DemoService.ask(generate=False)` |
-| Algorithm comparison on the 60-question benchmark, shown in the Guide panel | Done | `eval/harness/search_compare.py`, `GET /api/meta` |
-| PDF / DOCX / TXT / MD parsing with page numbers | Done | `app/ingestion/parsers.py` |
-| OCR for scanned PDF pages and photos (OpenCV clean-up then Tesseract); uploads only | Done, **parked** (not part of current work) | `app/ingestion/ocr.py` |
+| Three retrieval strategies in three categories (uninformed / informed / informed + reranked), per selection of sources | Done | `ui/service.py` `STRATEGIES`, `DemoService.retriever` |
+| Answers only from the document, each claim cited; no general-knowledge answers | Done | `app/generation/prompts.py`, `schema.py`, `citations.py` |
+| Whole-document fallback when the top passages miss (budget 10k chars, best-ranked passages for longer files) | Done | `DemoService.ask`, `document_passages` |
+| Step timings per answer (retrieve / answer / whole-document read / total); rate-limit waits shown apart | Done | `DemoResult`, `web/src/components/Steps.tsx` |
+| Compare all three strategies on one question | Done | `web/src/components/CompareTable.tsx`, `Notebook.tsx` |
+| Table-aware parsing for uploads: ruled PDF tables and Word tables become labelled rows | Done | `app/ingestion/parsers.py` `table_rows` |
+| OCR for scanned PDF pages and photos (OpenCV clean-up then Tesseract); uploads only | Done | `app/ingestion/ocr.py` |
 | OCR clean-up ablation (CER/WER per step) | Harness done; results TBD (needs phone photos) | `eval/harness/ocr_ablation.py` |
-| Recursive chunking (600 chars, 90 overlap) | Done | `app/ingestion/chunker.py` |
-| Earlier RAG retrievers + eval (dense, BM25, RRF, rerank, gate calibration, chunk sweep) | Eval only | `app/retrieval/`, `eval/harness/` |
+| Per-source guide: summary + 4 LLM-written case-study questions (+ fixed off-topic one) | Done | `app/generation/guide.py`, `api/notebook.py` |
+| "Write answers" off switch: retrieval only, no API quota | Done | `DemoService.ask(generate=False)` |
+| Retrieval benchmark (Recall@k, MRR, nDCG, per type) and six-arm ablation; shown in the Guide panel | Done | `eval/harness/`, `GET /api/meta` |
+| Chunk size / overlap sweep | Done | `eval/harness/sweep.py` |
+| Abstention gate + threshold calibration | Eval only (the app no longer refuses) | `app/retrieval/confidence.py`, `eval/harness/calibrate.py` |
 
 ## Architecture
 
 ```
-            ┌──────────────── ingestion (app/ingestion) ───────────────┐
- file ──▶ parse* ─▶ chunk (600/90) ──▶ embed (BGE) ──▶ chunks + vectors (in memory)
-                                                         │
-            ┌──────────── search (app/search) ───────────┘
- selected sources ──▶ SearchTree: notebook → document → section → page → passage
-                      (parent vector = mean of children; parent keywords = union)
-                                                         │
- question ──▶ run_search(algorithm):  BFS | DFS          (keyword goal test, no heuristic)
-                                      best-first | beam  (h(n) = 1 − promise(n))
-                                      hill climbing      (local, random restarts)
-                                       ─▶ top 5 passages + nodes expanded / frontier / ms / trace
-                                                         │
-                                                         ▼
-                 LLM: Groq gpt-oss-120b or Gemini (structured JSON: evidence, cited claims,
-                      missing, general_answer)
-                                                         │
+            ┌──────────────── ingestion (app/ingestion) ────────────────┐
+ file ──▶ parse* ─▶ chunk (600/90) ──▶ embed (BGE) ──▶ FAISS + BM25 index (per selected sources)
+                                                   │
+            ┌──────────── retrieval (app/retrieval) ┘
+ question ──▶ strategy:  uninformed  = BM25 top 5
+                         informed    = dense (FAISS) top 5
+                         reranked    = dense top 20 + BM25 top 20 ─▶ RRF ─▶ cross-encoder ─▶ top 5
+                                                   │
+                                                   ▼
+             LLM (Groq gpt-oss-120b or Gemini): answer ONLY from the 5 passages, cite each claim,
+             report evidence = found | partial | not_found
+                                                   │
+                         found ──▶ done            │ partial / not_found
+                                                   ▼
+             LLM again with the WHOLE document (≤10k chars; longer = best passages by hybrid
+             ranking, back in reading order) ──▶ answer, or "the document doesn't say this"
+                                                   │
                        app/generation/citations.py maps cited numbers ─▶ file + page + quote
 
- web/ (Next.js, browser) ──HTTP JSON──▶ api/main.py ─▶ api/notebook.py NotebookService
-                                                         ├─ ui/service.py DemoService (search + answer)
-                                                         └─ app/generation/guide.py (1 LLM call per upload)
- eval/harness/search_compare.py: 60 golden questions ─▶ same SearchTree + run_search ─▶ eval/results/
+ web/ (Next.js) ──HTTP JSON──▶ api/main.py ─▶ api/notebook.py NotebookService
+                                                ├─ ui/service.py DemoService (everything above)
+                                                └─ app/generation/guide.py (1 LLM call per upload)
+ eval/harness: golden questions ─▶ same retrievers ─▶ Recall@k / MRR / nDCG ─▶ eval/results/
 
- * parse, for a scanned PDF page or a photo (uploads only), goes through app/ingestion/ocr.py
+ * parse, for uploads: ruled tables ─▶ "column: value; ..." rows; scanned pages/photos ─▶ OCR
 ```
 
-**Heuristic** (informed and local search): `promise(n) = 0.5·cos(question, n) + 0.5·keyword_match(question, n)`,
-`h(n) = 1 − promise(n)`. `cos` uses the node's vector (a passage's BGE embedding, or the
-normalised mean of its children's). `keyword_match` is the share of the question's keywords found
-anywhere under n, each weighted by how rare it is (idf). It is computed lazily, only for nodes the
-search reaches.
-
-**Goal test** (uninformed search): a passage is a goal if it contains at least 60% of the
-question's keywords (stopwords removed). BFS/DFS stop at k = 5 goals; with fewer, they return the
-closest misses.
-
-The app and the benchmark share one code path (`SearchTree` + `run_search`), so the Guide panel's
-benchmark table describes the same algorithms the chat runs.
+Layers talk only through small interfaces: every retriever implements
+`Retriever.retrieve(query, k) -> list[RetrievedChunk]` (`app/retrieval/base.py`), and every LLM
+client implements `StructuredClient.generate(prompt) -> ModelAnswer`.
 
 ## Project structure
 
@@ -151,60 +129,52 @@ benchmark table describes the same algorithms the chat runs.
 .
 ├── app/
 │   ├── core/
-│   │   ├── config.py          # all settings (env / .env), incl. chunking + top_k
+│   │   ├── config.py          # all settings (env / .env): chunking, top_k, fallback budget, waits
 │   │   └── corpus.py          # the 18 benchmark arXiv IDs -> titles
 │   ├── ingestion/
-│   │   ├── parsers.py         # PDF/DOCX/TXT/MD/PNG/JPG -> pages (OCR opt-in, uploads only)
-│   │   ├── ocr.py             # OpenCV clean-up steps + Tesseract call (parked)
+│   │   ├── parsers.py         # PDF/DOCX/TXT/MD/PNG/JPG -> pages; tables + OCR opt-in (uploads)
+│   │   ├── ocr.py             # OpenCV clean-up steps + Tesseract call
 │   │   ├── chunker.py         # recursive character splitter with overlap
 │   │   ├── embedder.py        # sentence-transformers BGE wrapper (normalised vectors)
-│   │   ├── index_builder.py   # FAISS index (earlier RAG baseline, eval only)
+│   │   ├── index_builder.py   # FAISS IndexFlatIP build / save / load / search
 │   │   └── pipeline.py        # parse -> chunk -> embed for one document
-│   ├── search/
-│   │   ├── tree.py            # SearchTree: nodes, vectors, keyword sets, idf, keyword_match
-│   │   └── algorithms.py      # BFS, DFS, best-first, beam, hill climbing, Heuristic, run_search
-│   ├── retrieval/             # earlier RAG baseline, used by the eval harness only
-│   │   ├── base.py            # RetrievedChunk (also used by the app) + Retriever protocol
+│   ├── retrieval/
+│   │   ├── base.py            # RetrievedChunk + Retriever protocol
 │   │   ├── chunk_store.py     # vector id -> chunk text/metadata
-│   │   ├── dense.py / sparse.py / fusion.py / reranker.py
-│   │   └── confidence.py      # abstention gate (calibration harness only)
+│   │   ├── dense.py           # FAISS retriever (informed)
+│   │   ├── sparse.py          # BM25 retriever (uninformed)
+│   │   ├── fusion.py          # Reciprocal Rank Fusion (HybridRetriever)
+│   │   ├── reranker.py        # cross-encoder reranker
+│   │   └── confidence.py      # abstention gate (calibration eval only)
 │   └── generation/
-│       ├── prompts.py         # system instruction + numbered sources
-│       ├── schema.py          # ModelAnswer (evidence, claims, missing, general_answer) + Answer
-│       ├── gemini.py          # Gemini client, timeouts, outage error
-│       ├── groq.py            # Groq client (gpt-oss-120b): answers + guides over plain HTTP
+│       ├── prompts.py         # system instruction (sources only) + numbered sources
+│       ├── schema.py          # ModelAnswer (evidence, claims, missing) + Answer/Claim/Citation
+│       ├── gemini.py          # Gemini client; GenerationUnavailableError (status, retry_after)
+│       ├── groq.py            # Groq client (gpt-oss-120b) over plain HTTP; reads retry-after
 │       ├── llm.py             # picks the provider from LLM_PROVIDER; model label for the UI
 │       ├── guide.py           # per-upload summary + case-study questions (one LLM call)
-│       └── citations.py       # resolve cited numbers to real passages; downgrade uncited claims
+│       └── citations.py       # resolve cited numbers to real passages; drop uncited claims
 ├── api/
 │   ├── main.py                # FastAPI app: health, meta, sources (list/add/remove), query
 │   ├── notebook.py            # NotebookService: sources + background guides over DemoService
 │   └── schemas.py             # request/response models, DemoResult -> JSON, benchmark loader
 ├── ui/
-│   └── service.py             # DemoService: corpus, uploads, trees per selection, ask()
+│   └── service.py             # DemoService: strategies, retrievers, ask() with fallback + timings
 ├── web/                       # Next.js 16 + TypeScript + Tailwind v4 notebook UI
 │   ├── src/app/               # layout.tsx (fonts), globals.css (colour tokens), page.tsx
 │   ├── src/lib/api.ts         # typed fetch client; types mirror api/schemas.py
 │   ├── src/lib/useTypewriter.ts # typed-out replies (presentational)
-│   ├── src/components/        # Notebook, SourcesPanel, ChatTurn, SearchStats, CompareTable, Evidence, GuidePanel
+│   ├── src/components/        # Notebook, SourcesPanel, ChatTurn, Steps, CompareTable, Evidence, GuidePanel
 │   └── README.md              # per-file table for the frontend
 ├── eval/
-│   ├── golden_set/
-│   │   ├── questions.jsonl    # 60 verified Q/A with verbatim supporting spans
-│   │   ├── adversarial.jsonl  # 40 unanswerable questions (earlier abstention work)
-│   │   └── README.md          # labelling + verification protocol
-│   ├── ocr_set/               # phone photos + transcripts for the OCR ablation (parked)
-│   ├── harness/
-│   │   ├── search_compare.py  # `make eval-search`: the five algorithms on the 60 questions
-│   │   ├── golden_set.py      # loader + span matching
-│   │   ├── corpus_index.py    # EvalCorpus: ingest (cached), subset/empty; builds RAG retrievers
-│   │   ├── metrics.py / runner.py / sweep.py / calibrate.py / adversarial.py  # RAG baseline evals
-│   │   ├── ocr_ablation.py    # OCR clean-up ablation (parked)
-│   │   └── validate_golden.py # checks every span really occurs on its page
-│   └── results/               # committed results; search-comparison.md/.json is the headline
+│   ├── golden_set/            # questions.jsonl (60 verified), adversarial.jsonl (40), README.md
+│   ├── ocr_set/               # phone photos + transcripts for the OCR ablation
+│   ├── harness/               # golden_set, metrics, corpus_index (EvalCorpus), runner, sweep,
+│   │                          # calibrate, adversarial, ocr_ablation, validate_golden
+│   └── results/               # committed JSON / markdown results
 ├── scripts/fetch_corpus.py    # downloads the 18 benchmark PDFs into data/papers/
 ├── tests/
-│   ├── unit/                  # fast, no model downloads, no network (test_search.py, ...)
+│   ├── unit/                  # fast, no model downloads, no network
 │   ├── integration/           # real models / corpus; skipped when unavailable
 │   └── fixtures/
 ├── data/papers/               # benchmark PDFs (gitignored, re-downloadable)
@@ -219,78 +189,79 @@ benchmark table describes the same algorithms the chat runs.
 | Layer | Responsibility | Key types / functions |
 |---|---|---|
 | `app/core` | Configuration and the benchmark corpus list | `Settings`, `settings`, `CORPUS` |
-| `app/ingestion` | Turn files into embedded chunks | `parse_document(path, ocr=False)`, `chunk_pages`, `Embedder`, `ingest_document(..., pages=None)` |
-| `app/search/tree.py` | Build the tree; parent vectors (normalised mean) and keyword sets (union); idf | `SearchTree(passages, vectors)`, `Node`, `keyword_match`, `SECTION_PAGES = 10` |
-| `app/search/algorithms.py` | The five searches and their costs | `breadth_first`, `depth_first`, `greedy_best_first`, `beam_search`, `hill_climbing`, `Heuristic`, `run_search`, `SearchResult`, `ALGORITHMS`, `GOAL_COVERAGE = 0.6`, `BEAM_WIDTH = 3`, `RESTARTS = 8` |
-| `app/generation` | Cited answers from the configured LLM, citation checks, per-upload guides | `generate_answer`, `assemble`, `Answer`, `ModelAnswer`, `GroqClient`, `GeminiClient`, `SourceGuide` |
-| `app/retrieval` | Earlier RAG retrievers, used only by the eval harness (`RetrievedChunk` is also the app's passage type) | `DenseRetriever`, `SparseRetriever`, `HybridRetriever`, `RerankingRetriever`, `ConfidenceGate` |
-| `eval/harness` | Measure the algorithms (`search_compare.py`) and the earlier retrievers; `EvalCorpus` also holds the notebook's chunks | `compare`, `to_markdown`, `load_corpus`, `EvalCorpus.empty/subset` |
-| `ui/service.py` | Hold the corpus, add/remove documents, cache a tree per selection, search then answer | `DemoService.ask(question, algorithm, generate, sources) -> DemoResult`, `tree`, `add_document`, `remove_document`, `NoSourcesError` |
+| `app/ingestion` | Turn files into embedded chunks; tables as labelled rows; OCR | `parse_document(path, ocr=False, tables=False)`, `table_rows`, `chunk_pages`, `Embedder`, `ingest_document(..., pages=None)` |
+| `app/retrieval` | Rank passages for a question | `SparseRetriever`, `DenseRetriever`, `HybridRetriever`, `RerankingRetriever`, `Reranker` |
+| `app/generation` | Cited answers from the configured LLM, citation checks, per-upload guides | `generate_answer`, `assemble`, `Answer`, `ModelAnswer`, `GroqClient`, `GeminiClient`, `GenerationUnavailableError`, `SourceGuide` |
+| `eval/harness` | Measure retrieval, sweep chunking, calibrate the (eval-only) gate, OCR ablation; `EvalCorpus` also holds the notebook's chunks | `load_corpus`, `EvalCorpus.empty/subset/build_retriever(strategy, embedder=...)`, `run`, `sweep` |
+| `ui/service.py` | The three strategies; retrievers per (strategy, selected sources); retrieve → answer → whole-document fallback; step timings; rate-limit wait outside the timings | `STRATEGIES`, `DemoService.ask(question, strategy, generate, sources) -> DemoResult`, `document_passages`, `Fallback`, `add_document`, `remove_document` |
 | `api/notebook.py` | Sources in upload order, guides written on a background thread, case studies per source | `NotebookService`, `SourceInfo.case_studies`, `OFF_TOPIC_QUESTION` |
-| `api/main.py` | HTTP wrapper; validates algorithm, file type and size (20 MB) | `create_app(notebook=None)`, `app` |
-| `api/schemas.py` | Turn results into JSON the frontend only has to draw | `QueryRequest`, `QueryResponse`, `SearchOut`, `MetaResponse`, `to_response`, `load_benchmark` |
-| `web/` | Draw the notebook. No search or answer logic | `Notebook`, `ChatTurn`, `SearchStats`, `CompareTable`, `GuidePanel` (see `web/README.md`) |
+| `api/main.py` | HTTP wrapper; validates strategy, file type and size (20 MB) | `create_app(notebook=None)`, `app` |
+| `api/schemas.py` | Turn results into JSON the frontend only has to draw | `QueryRequest`, `QueryResponse`, `FallbackOut`, `MetaResponse`, `to_response`, `load_benchmark` |
+| `web/` | Draw the notebook. No retrieval or answer logic | `Notebook`, `ChatTurn`, `Steps`, `CompareTable`, `GuidePanel` (see `web/README.md`) |
 
 ## Request flow
 
 **Notebook** (`make api` + `make web`):
 
 1. The API starts with an empty notebook: `NotebookService(DemoService(EvalCorpus.empty()))`.
-   The embedding model loads lazily on the first upload (~10 s once).
-2. **Add source:** `POST /api/sources` (multipart `file`): parsed once, then
-   `DemoService.add_document` chunks (600/90) and embeds it and appends it under a lock, dropping
-   cached trees. The response returns at once with `guide_status: "pending"`.
-3. **Guide:** on a background thread, the LLM reads the start of the document and returns a
-   summary plus fact / comparison / multi-hop / not-in-document questions. The browser polls
-   `GET /api/sources` every 2 s. If the LLM is down, the guide is `failed` and the source still works.
-4. **Ask:** `POST /api/query {question, algorithm, generate, sources}`.
-   - `DemoService.tree(sources)` builds (and caches) the search tree over *only* the selected files.
-   - `run_search(algorithm, ...)` returns the top 5 passages plus nodes expanded, max frontier,
-     ms, goals found (BFS/DFS) and the first 12 nodes expanded.
-   - The LLM returns JSON: `evidence` (`found | partial | not_found`), cited `claims`, `missing`,
-     and `general_answer` (its own answer, only when the passages fall short). `citations.py`
-     resolves cited numbers to real passages and removes uncited claims (downgrading `found` to
-     `partial`, or to `not_found` if nothing is left).
-   - An LLM outage or malformed reply (413/429/503/timeout/bad JSON) is `error`; the search
-     results are still shown.
-5. **Compare mode** (browser): runs the other four algorithms with `generate=false`, one after
-   another so their timings do not compete, then the chosen one with the LLM; one LLM call total.
-6. The browser draws the reply typed out, with superscript citations, the general-knowledge part
-   under its own label, the search-cost line, the comparison table and the search path.
+2. **Add source:** `POST /api/sources` (multipart `file`): parsed once with OCR and table
+   detection on (`parse_document(path, ocr=True, tables=True)`), chunked (600/90) and embedded.
+   The first upload also loads the cross-encoder (~10 s once), so the first reranked question does
+   not count model loading as retrieval time. The response returns with `guide_status: "pending"`.
+3. **Guide:** on a background thread, the LLM reads the start of the document (16k characters on
+   Groq) and returns a summary plus fact / comparison / multi-hop / not-in-document questions.
+   This call uses a large share of Groq's per-minute token budget, so the first question right
+   after an upload may wait for the rate limit.
+4. **Ask:** `POST /api/query {question, strategy, generate, sources}`:
+   - `DemoService.retriever(strategy, sources)` builds (and caches) the index over only the
+     selected files and returns the top 5 passages (`retrieval_seconds`).
+   - The LLM answers from them only (`answer_seconds`), with `evidence` found / partial /
+     not_found. `citations.py` maps cited numbers to real passages and removes uncited claims
+     (downgrading found to partial, or to not_found if nothing is left).
+   - If evidence is not `found` and the document has passages the first call did not see, the LLM
+     is asked again with `document_passages` (whole document up to 10k chars). The better of the
+     two answers is shown (`answered_from`: passages or document; `fallback.seconds`).
+   - A Groq 429 that asks for a wait of ≤30 s is waited out once and retried; the wait is returned
+     as `waited_seconds` and excluded from all timings. A longer or repeated outage is `error`
+     (retrieval is still shown), or a `fallback.error` with the first answer kept.
+5. **Compare mode** (browser): asks the same question with each of the three strategies, one after
+   another, and shows a timing table (retrieve, answer, whole document, total, result).
 
-Statuses: `found`, `partial`, `not_found`, `search_only` (LLM switched off), `error`.
+Statuses: `found`, `partial`, `not_found`, `retrieval_only` (LLM switched off), `error`.
 
-**Benchmark** (`make eval-search`): `load_corpus()` ingests `data/papers/*.pdf` (cached in
-`eval/.cache/`, OCR off), builds a `SearchTree` per paper and one over all 18, runs every
-algorithm on the 60 golden questions, and writes `eval/results/search-comparison.md` / `.json`.
-`GET /api/meta` serves the JSON to the Guide panel.
+**Benchmark** (`make eval`, `make eval-ablation`): `load_corpus()` ingests `data/papers/*.pdf`
+(cached in `eval/.cache/`) **with OCR and table detection off**, so neither can change the
+measured numbers, builds the same retrievers, and scores them against the golden set.
 
 ## Key data models
 
-- `Node` (`app/search/tree.py`): `id, kind (notebook|document|section|page|passage), label, depth,
-  children, passage` (index into `SearchTree.passages`, passage nodes only).
-- `SearchTree`: `nodes`, `passages`, `vectors` (one per node), `keywords` (per passage),
-  `node_keywords` (per node), `idf`, `passage_nodes` (reading order, for hill climbing).
-- `SearchResult` (`app/search/algorithms.py`): `algorithm, hits ((passage index, score), ...),
-  nodes_expanded, max_frontier, seconds, goals_found (BFS/DFS only), trace`.
-- `ModelAnswer` (LLM output): `evidence, claims[{text, source_ids}], missing, general_answer`.
+- `RetrievedChunk`: `vector_id, text, score, page_number, chunk_index, source_filename`.
+- `EvalCorpus`: `chunks`, `vectors`, `chunk_size`, `chunk_overlap`; `empty()`, `subset(filenames)`,
+  `build_retriever(strategy, candidate_k=None, reranker=None, embedder=None)`.
+- `Strategy` (`ui/service.py`): `key` (an eval strategy name), `label`, `family`
+  (`uninformed | informed | reranked`), `family_label`, `blurb`.
+- `ModelAnswer` (LLM output): `evidence, claims[{text, source_ids}], missing`. No field for the
+  model's own knowledge.
 - `Answer`: `evidence, claims → Citation(source_filename, page_number, chunk_index, quote), missing,
-  general_answer, dropped_source_ids`.
-- `DemoResult` (`ui/service.py`): `question, algorithm, search, retrieved, answer | None,
-  error | None, seconds`, plus `status`.
+  dropped_source_ids`.
+- `DemoResult`: `question, strategy, retrieved, answer | None, error | None, retrieval_seconds,
+  answer_seconds, fallback: Fallback | None, seconds, waited_seconds`, plus `status` and
+  `answered_from`.
+- `Fallback`: `passages_read, total_passages, seconds, first_status, used, error`, `truncated`.
 - `GoldenQuestion`: id, question, type (`factual | numeric | comparative | multi_hop`), relevance
   (`any | all`), spans of `(source pdf, page, verbatim quote)`.
 - `SourceGuide`: `summary, fact_question, comparison_question, multi_hop_question,
   not_in_document_question`. LLM suggestions, **not** verified labels: never used for a metric.
+- `PageContent`: `page_number, text, ocr`.
 - `QueryResponse` / `SourceOut` / `MetaResponse` (`api/schemas.py`): the JSON the frontend draws.
 
 ## External services and data
 
 | Service | Used for | Cost |
 |---|---|---|
-| **Groq** (`openai/gpt-oss-120b`, reasoning effort low): default | cited answers (1 call per question) and source guides (1 call per upload) | free tier: ~1,000 requests/day, **8,000 tokens/min**. A question costs ~2k tokens, so ~3–4 questions a minute |
+| **Groq** (`openai/gpt-oss-120b`, reasoning effort low): default | answers (1 call, or 2 with the whole-document fallback) and source guides (1 call per upload) | free tier: ~1,000 requests/day, **8,000 tokens/min**. A passages call is ~2k tokens, a whole-document call ~3.5k |
 | Google Gemini (`gemini-3.6-flash`): `LLM_PROVIDER=gemini` | same | free tier: **20 requests/day** |
-| Hugging Face Hub | one-time download of `BAAI/bge-small-en-v1.5` (and the cross-encoder for the baseline eval) | free |
+| Hugging Face Hub | one-time download of `BAAI/bge-small-en-v1.5` and `cross-encoder/ms-marco-MiniLM-L-6-v2` | free |
 | arXiv | one-time download of the 18 benchmark PDFs (`make corpus`) | free |
 
 No database. Everything runs in memory on a laptop. Uploaded sources and guides are gone when the
@@ -299,11 +270,15 @@ API restarts.
 | Endpoint | Method | Purpose |
 |---|---|---|
 | `/api/health` | GET | liveness, source and chunk counts |
-| `/api/meta` | GET | model name, algorithms (`key, label, family`), max upload size, benchmark rows |
+| `/api/meta` | GET | model name, strategies (`key, label, family, family_label, blurb`), default strategy, max upload size, fallback budget, benchmark rows (Recall@5, MRR@10 per strategy) |
 | `/api/sources` | GET | sources in upload order with guide status, summary, case studies |
 | `/api/sources` | POST | multipart `file` (.pdf/.docx/.txt/.md/.png/.jpg/.jpeg, ≤20 MB) → `SourceOut` |
 | `/api/sources/{filename}` | DELETE | remove a source (204; 404 if unknown) |
-| `/api/query` | POST | `{question, algorithm="best_first", generate=true, sources=[...]}` → `QueryResponse` (status, claims, sources, missing, general_answer, search costs, passages); 422 for an unknown algorithm or no selected source |
+| `/api/query` | POST | `{question, strategy="hybrid+rerank", generate=true, sources=[...]}` → `QueryResponse` (status, answered_from, claims, sources, missing, step timings, fallback, passages, waited_seconds); 422 for an unknown strategy or no selected source |
+
+**Known limitations:** on a document of only 1–2 passages, BM25 scores every word at zero, so
+keyword search returns nothing and the answer always comes from the whole-document read. Tables
+without ruling lines are not detected as tables (their text is still read, cell by cell).
 
 ## Design system
 
@@ -316,12 +291,12 @@ borders; status shown by icons, weight and labels, never colour. Replies are typ
 
 ## Dependencies
 
-Runtime: `sentence-transformers` (brings `numpy`), `pymupdf`, `python-docx`, `opencv-python-headless` and
-`pytesseract` (OCR), `google-genai`, `httpx` (Groq calls), `pydantic-settings`, `structlog`,
-`fastapi`, `uvicorn`, `python-multipart`; `faiss-cpu` and `rank-bm25` for the earlier RAG baseline
-eval. Frontend (`web/package.json`): `next` 16, `react` 19, `tailwindcss` 4, `typescript`,
-`eslint`, `lucide-react`. Dev: `pytest`, `pytest-asyncio`, `pytest-cov`, `ruff`, `mypy`. Managed
-with `uv` (Python 3.11) and `npm` (Node 22+).
+Runtime: `sentence-transformers` (brings `numpy`), `faiss-cpu`, `rank-bm25`, `pymupdf` (text and
+table detection), `python-docx`, `opencv-python-headless` and `pytesseract` (OCR), `google-genai`,
+`httpx` (Groq calls), `pydantic-settings`, `structlog`, `fastapi`, `uvicorn`, `python-multipart`.
+Frontend (`web/package.json`): `next` 16, `react` 19, `tailwindcss` 4, `typescript`, `eslint`,
+`lucide-react`. Dev: `pytest`, `pytest-asyncio`, `pytest-cov`, `ruff`, `mypy`. Managed with `uv`
+(Python 3.11) and `npm` (Node 22+).
 
 **System dependency: Tesseract**, only for scanned PDFs and photos (`brew install tesseract`).
 Without it, text uploads work; OCR tests skip themselves.
@@ -330,11 +305,10 @@ Without it, text uploads work; OCR tests skip themselves.
 
 Copy `.env.example` to `.env` and set `GROQ_API_KEY` (or `GROQ_KEY`). `LLM_PROVIDER` picks the
 LLM (`groq`, the default, or `gemini`, which needs `GEMINI_API_KEY`). The API keys are the only
-secrets; `.env` is gitignored. Other settings (chunk size/overlap, `top_k` = 5 passages, model
-names, Groq budget knobs) have defaults in `app/core/config.py` and can be overridden by an
-environment variable of the same name in upper case. The search constants (`GOAL_COVERAGE`,
-`MEANING_WEIGHT`, `BEAM_WIDTH`, `RESTARTS`, `SECTION_PAGES`) are plain constants in
-`app/search/`, fixed before measuring.
+secrets; `.env` is gitignored. Other settings have defaults in `app/core/config.py` and can be
+overridden by an environment variable of the same name in upper case, notably `TOP_K` (5),
+`FALLBACK_MAX_CHARS` (10,000), `RATE_LIMIT_MAX_WAIT_SECONDS` (30), chunk size/overlap and model
+names.
 
 Frontend: `NEXT_PUBLIC_API_URL` (default `http://localhost:8000`). Public by design; never a secret.
 
@@ -346,12 +320,14 @@ make api                # notebook API at http://localhost:8000 (docs at /docs)
 make web                # notebook UI at http://localhost:3000 (second terminal)
 
 make corpus             # download the 18 benchmark PDFs (once; needed for the evals)
-make eval-search        # the five algorithms on the 60 questions (no API calls)
 make test               # unit + integration tests, 70% coverage gate
-make eval-ablation      # earlier RAG baseline: six retrievers
+make eval               # headline Recall@k for hybrid+rerank
+make eval-ablation      # all six retrievers
+make eval-sweep         # chunk size / overlap sweep (slow)
+make eval-calibrate     # abstention threshold sweep (eval only)
+make eval-ocr           # OCR clean-up ablation (needs Tesseract + photos)
 ```
 
-**Demo tip:** on Groq the binding limit is 8,000 tokens a minute, so ask at a talking pace (3–4
-questions a minute); a 429 shows as an error, never as "not found", and clears within a minute.
-Compare mode costs one LLM call, like a normal question. Upload demo files before presenting and
-keep `make api` running: a restart clears them.
+**Demo tip:** Groq's free tier allows ~8,000 tokens a minute. Upload files a minute before
+presenting (the guide call is large), then ask at a talking pace. Compare mode makes 3–6 LLM calls,
+so it may pause for the rate limit; the pause is shown and not counted in the timings.

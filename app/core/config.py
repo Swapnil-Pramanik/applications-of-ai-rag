@@ -100,11 +100,19 @@ class Settings(BaseSettings):
     confidence_threshold: float = -2.0
     min_supporting_chunks: int = 1
 
-    # Abstention policy (the Q6 hallucination gate, model-side half).
-    # When true, a claim whose citations all fail to resolve invalidates the
-    # whole answer and the service abstains. Strict on purpose: an uncited
-    # claim is exactly the failure mode this project promises not to ship.
+    # When true, a claim with no valid citation is removed from the answer, so
+    # nothing is ever shown as coming from the document without a source.
     require_citation_per_claim: bool = True
+
+    # Whole-document fallback: when the top passages do not answer the
+    # question, the LLM is asked again with the whole selected document (up to
+    # this many characters; a longer document is cut to its best-ranked
+    # passages). ~10k chars is ~2.5k tokens, so a first call and a fallback
+    # fit inside Groq's free tier of 8,000 tokens a minute.
+    fallback_max_chars: int = 10_000
+    # On a rate-limit reply that asks us to wait at most this long, wait once
+    # and retry. The wait is reported separately and never counted as LLM time.
+    rate_limit_max_wait_seconds: float = 30.0
 
     @field_validator("llm_provider")
     @classmethod

@@ -5,21 +5,21 @@ import { useEffect, useState } from "react";
 
 import CompareTable from "@/components/CompareTable";
 import Evidence from "@/components/Evidence";
-import SearchStats from "@/components/SearchStats";
+import Steps from "@/components/Steps";
 import type { CaseStudy, QueryResponse } from "@/lib/api";
 import { useTypewriter } from "@/lib/useTypewriter";
 
 export interface Turn {
   id: number;
   question: string;
-  algorithm: string;
-  algorithmLabel: string;
+  strategy: string;
+  strategyLabel: string;
   generate: boolean;
   compare: boolean;
   sourceCount: number;
   caseStudy?: CaseStudy;
   result?: QueryResponse;
-  // Compare mode: every algorithm, search only.
+  // Compare mode: every strategy, each with its own answer.
   comparison?: QueryResponse[];
   error?: string;
 }
@@ -27,8 +27,7 @@ export interface Turn {
 interface Segment {
   text: string;
   sources: number[];
-  // A heading shown above this segment, e.g. the "not from your documents" label.
-  heading?: string;
+  heading?: string; // shown above this segment
   muted?: boolean;
 }
 
@@ -38,27 +37,25 @@ interface Reply {
   segments: Segment[];
 }
 
-const GENERAL = "From the model's general knowledge, not your documents";
-
 /** What the assistant says, as plain text segments, so it can be typed out. */
 function replyFor(turn: Turn): Reply | null {
   if (turn.error) return { kind: "error", lead: "Something went wrong.", segments: [{ text: turn.error, sources: [] }] };
   const r = turn.result;
   if (!r) return null;
   const claims: Segment[] = r.claims.map((c) => ({ text: c.text, sources: c.sources }));
-  const general: Segment[] = r.general_answer ? [{ text: r.general_answer, sources: [], heading: GENERAL }] : [];
   if (r.status === "found") return { kind: "answer", segments: claims };
   if (r.status === "partial") {
     return {
       kind: "answer",
-      segments: [...claims, { text: r.missing ?? "", sources: [], heading: "Not covered by the passages found", muted: true }, ...general],
+      segments: [...claims, { text: r.missing ?? "", sources: [], heading: "Not covered by the document", muted: true }],
     };
   }
   if (r.status === "not_found") {
+    const read = r.fallback && !r.fallback.error ? " even after reading the whole document" : "";
     return {
       kind: "not_found",
-      lead: `${r.algorithm_label} did not find the answer in your documents.`,
-      segments: [{ text: r.missing ?? "", sources: [], muted: true }, ...general],
+      lead: `Your document doesn't say this${read}.`,
+      segments: [{ text: r.missing ?? "", sources: [], muted: true }],
     };
   }
   if (r.status === "error") {
@@ -66,7 +63,7 @@ function replyFor(turn: Turn): Reply | null {
   }
   return {
     kind: "info",
-    segments: [{ text: "Answer writing is switched off, so here is only what the search found. Open the details below.", sources: [] }],
+    segments: [{ text: "Answer writing is switched off, so here is only what retrieval found. Open the passages below.", sources: [] }],
   };
 }
 
@@ -81,8 +78,8 @@ function Avatar() {
 function Thinking({ turn }: { turn: Turn }) {
   return (
     <p className="shimmer pt-0.5 text-[15px]">
-      {turn.compare ? "Running all five searches" : `Running ${turn.algorithmLabel.toLowerCase()}`} over {turn.sourceCount} source
-      {turn.sourceCount === 1 ? "" : "s"}
+      {turn.compare ? "Trying all three strategies" : `Searching with ${turn.strategyLabel.toLowerCase()}`} over{" "}
+      {turn.sourceCount} source{turn.sourceCount === 1 ? "" : "s"}
       {turn.generate ? " and writing an answer…" : "…"}
     </p>
   );
@@ -177,10 +174,17 @@ export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animat
 
           {turn.result && done && (
             <div className="fade-up mt-4 space-y-2">
-              <SearchStats result={turn.result} />
+              {turn.result.answered_from === "document" && (
+                <p className="text-xs text-muted">
+                  The top passages from {turn.result.strategy_label} did not answer this, so the answer was found by
+                  reading the whole document.
+                </p>
+              )}
+              {turn.result.fallback?.error && <p className="text-xs text-muted">{turn.result.fallback.error}</p>}
+              <Steps result={turn.result} />
               {turn.comparison && (
                 <div className="pt-2">
-                  <CompareTable rows={turn.comparison} chosen={turn.algorithm} />
+                  <CompareTable rows={turn.comparison} chosen={turn.strategy} />
                 </div>
               )}
               <button
@@ -190,7 +194,7 @@ export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animat
                 aria-expanded={showEvidence}
               >
                 <ChevronRight size={14} className={`transition-transform ${showEvidence ? "rotate-90" : ""}`} />
-                Search path and passages · {turn.result.seconds.toFixed(1)}s total
+                Retrieved passages
               </button>
               {turn.caseStudy && <p className="text-xs text-faint">Expected · {turn.caseStudy.expect}</p>}
               {showEvidence && (

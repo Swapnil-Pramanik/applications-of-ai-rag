@@ -45,9 +45,13 @@ class GenerationUnavailableError(RuntimeError):
     worth retrying, while 429 means the free-tier quota is spent.
     """
 
-    def __init__(self, message: str, status_code: int | None = None):
+    def __init__(
+        self, message: str, status_code: int | None = None, retry_after: float | None = None
+    ):
         super().__init__(message)
         self.status_code = status_code
+        # Seconds the provider asked us to wait (Groq's `retry-after` on a 429).
+        self.retry_after = retry_after
 
 
 class StructuredClient(Protocol):

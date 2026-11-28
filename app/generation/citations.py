@@ -13,8 +13,8 @@ actually returned.
 3. **Assemble.** Citations are built from our records of the passages, so
    filename, page and chunk index never come from the model's text.
 
-There is no refusal: the model's own `general_answer` is passed through as-is
-and the UI labels it as not coming from the documents.
+Nothing from the model's own knowledge is ever passed through: the schema has
+no field for it.
 """
 
 from __future__ import annotations
@@ -77,11 +77,10 @@ def assemble(
         evidence = "partial"
     missing = model_answer.missing
     if evidence != "found" and not missing:
-        missing = "The passages the search found do not answer this."
+        missing = "The passages given to the model do not answer this."
     return Answer(
         evidence=evidence,
         claims=tuple(claims),
         missing=missing if evidence != "found" else "",
-        general_answer=model_answer.general_answer if evidence != "found" else "",
         dropped_source_ids=tuple(all_dropped),
     )

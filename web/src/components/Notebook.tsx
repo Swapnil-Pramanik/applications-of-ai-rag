@@ -79,7 +79,7 @@ export default function Notebook() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [uploading, setUploading] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [algorithm, setAlgorithm] = useState("best_first");
+  const [strategy, setStrategy] = useState("hybrid+rerank");
   const [generate, setGenerate] = useState(true);
   const [compare, setCompare] = useState(false);
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -172,13 +172,13 @@ export default function Notebook() {
     if (!q || !canAsk) return;
     const id = nextId.current++;
     const names = selectedSources.map((s) => s.filename);
-    const algorithms = meta?.algorithms ?? [];
-    const algorithmLabel = algorithms.find((a) => a.key === algorithm)?.label ?? algorithm;
+    const strategies = meta?.strategies ?? [];
+    const strategyLabel = strategies.find((s) => s.key === strategy)?.label ?? strategy;
     setQuestion("");
     if (textarea.current) textarea.current.style.height = "";
     setTurns((prev) => [
       ...prev,
-      { id, question: q, algorithm, algorithmLabel, generate, compare, sourceCount: names.length, caseStudy },
+      { id, question: q, strategy, strategyLabel, generate, compare, sourceCount: names.length, caseStudy },
     ]);
     requestAnimationFrame(() => {
       if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
@@ -187,17 +187,14 @@ export default function Notebook() {
       setTurns((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
     try {
       if (!compare) {
-        update({ result: await ask(q, algorithm, generate, names) });
+        update({ result: await ask(q, strategy, generate, names) });
         return;
       }
-      // One after another rather than in parallel, so the timings do not compete for the CPU.
-      const rows = [];
-      for (const a of algorithms) {
-        if (a.key !== algorithm) rows.push(await ask(q, a.key, false, names));
-      }
-      const result = await ask(q, algorithm, generate, names);
-      const order = algorithms.map((a) => a.key);
-      const comparison = [...rows, result].sort((x, y) => order.indexOf(x.algorithm) - order.indexOf(y.algorithm));
+      // One after another rather than in parallel, so the timings do not compete
+      // for the CPU or the LLM's rate limit. The chosen strategy's answer is shown.
+      const comparison = [];
+      for (const s of strategies) comparison.push(await ask(q, s.key, generate, names));
+      const result = comparison.find((r) => r.strategy === strategy) ?? comparison[0];
       update({ result, comparison });
     } catch (e) {
       update({ error: (e as Error).message });
@@ -298,8 +295,8 @@ export default function Notebook() {
               <div className="fade-up pt-10 text-center sm:pt-20">
                 <h1 className="text-3xl font-semibold tracking-tight">Ask your documents</h1>
                 <p className="mx-auto mt-3 max-w-md text-muted">
-                  Add files, pick a search algorithm (uninformed, informed or local) and see how much work each one
-                  does to find the answer. Every claim from your files is cited.
+                  Add files and ask. Pick an uninformed, informed or reranked retrieval strategy and compare how fast
+                  each one gets to the answer. Every answer comes from your files, with citations.
                 </p>
                 <button
                   type="button"
@@ -418,7 +415,7 @@ export default function Notebook() {
               </button>
             </form>
             <p className="mt-2 text-center text-[11px] text-faint">
-              Cited claims come from your selected sources; anything marked general knowledge does not. Check the citations.
+              Answers come only from your selected sources and can still be wrong. Check the citations.
             </p>
           </div>
         </footer>
@@ -428,10 +425,10 @@ export default function Notebook() {
         <GuidePanel
           meta={meta}
           guides={selectedSources}
-          algorithm={algorithm}
+          strategy={strategy}
           generate={generate}
           compare={compare}
-          onAlgorithm={setAlgorithm}
+          onStrategy={setStrategy}
           onGenerate={setGenerate}
           onCompare={setCompare}
         />

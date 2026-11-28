@@ -12,11 +12,10 @@ from api.main import create_app
 from api.notebook import OFF_TOPIC_QUESTION, NotebookService
 from app.generation.gemini import GenerationUnavailableError
 from app.generation.guide import SourceGuide
-from app.generation.schema import ModelAnswer
 from eval.harness.corpus_index import EvalCorpus
 from tests.unit.test_guide import GUIDE
 from tests.unit.test_ocr import needs_tesseract, text_page
-from tests.unit.test_ui_service import StubClient, ones_embedder
+from tests.unit.test_ui_service import FOUND, NOT_FOUND, FixedReranker, StubClient, ones_embedder
 from ui.service import DemoService
 
 # Several chunks, with "zebrafish" in only one.
@@ -43,7 +42,12 @@ class StubGuides:
 
 
 def notebook(client: StubClient | None = None, guides: StubGuides | None = None) -> NotebookService:
-    demo = DemoService(EvalCorpus.empty(), client=client or StubClient(), embedder=ones_embedder())
+    demo = DemoService(
+        EvalCorpus.empty(),
+        client=client or StubClient(),
+        embedder=ones_embedder(),
+        reranker=FixedReranker(),
+    )
     return NotebookService(demo, guide_client=guides or StubGuides(), runner=lambda job: job())
 
 
@@ -72,15 +76,11 @@ def test_the_notebook_starts_empty(client: TestClient) -> None:
     assert client.get("/api/health").json() == {"status": "ok", "sources": 0, "chunks": 0}
     assert client.get("/api/sources").json() == []
     meta = client.get("/api/meta").json()
-    assert [a["key"] for a in meta["algorithms"]] == [
-        "bfs",
-        "dfs",
-        "best_first",
-        "beam",
-        "hill_climbing",
-    ]
-    assert {a["family"] for a in meta["algorithms"]} == {"uninformed", "informed", "local"}
-    assert isinstance(meta["benchmark"], list)
+    assert [s["key"] for s in meta["strategies"]] == ["sparse", "dense", "hybrid+rerank"]
+    assert [s["family"] for s in meta["strategies"]] == ["uninformed", "informed", "reranked"]
+    assert meta["default_strategy"] == "hybrid+rerank"
+    # The committed ablation results feed the benchmark table.
+    assert {r["strategy"] for r in meta["benchmark"]} == {"sparse", "dense", "hybrid+rerank"}
 
 
 def test_asking_before_adding_a_source_is_rejected(client: TestClient) -> None:
@@ -117,37 +117,38 @@ def test_a_failed_guide_still_leaves_the_source_usable() -> None:
 def test_answers_come_only_from_the_selected_source(client: TestClient) -> None:
     add(client)
     add(client, ("other.md", (FILLER + "Zebrafish bananas are yellow.").encode(), "text/markdown"))
-    data = ask(client, "zebrafish", algorithm="bfs")
+    data = ask(client, "zebrafish", strategy="sparse")
     assert data["status"] == "found"
     assert {p["source_filename"] for p in data["passages"]} == {"notes.txt"}  # type: ignore[attr-defined]
     assert data["sources"][0]["title"] == "notes.txt"  # type: ignore[index]
 
 
-def test_search_costs_are_reported(client: TestClient) -> None:
+def test_step_timings_are_reported(client: TestClient) -> None:
     add(client)
-    bfs = ask(client, "zebrafish optimizer", algorithm="bfs", generate=False)
-    best = ask(client, "zebrafish optimizer", algorithm="best_first", generate=False)
-    for data in (bfs, best):
-        search = data["search"]
-        assert search["nodes_expanded"] > 0 and search["total_nodes"] > 0  # type: ignore[index]
-        assert search["trace"][0] == "Notebook"  # type: ignore[index]
-    assert bfs["family"] == "uninformed" and bfs["search"]["goals_found"] is not None  # type: ignore[index]
-    assert best["family"] == "informed" and best["search"]["goals_found"] is None  # type: ignore[index]
+    data = ask(client, "zebrafish optimizer", strategy="dense")
+    assert data["strategy_label"] == "Semantic search (embeddings)"
+    assert data["family"] == "informed" and data["family_label"] == "Informed"
+    assert data["answered_from"] == "passages" and data["fallback"] is None
+    assert data["retrieval_seconds"] >= 0 and data["answer_seconds"] >= 0
+    assert data["seconds"] >= data["retrieval_seconds"]
 
 
-def test_not_found_search_only_and_outage() -> None:
-    not_found = StubClient(
-        ModelAnswer(evidence="not_found", missing="Not in the file.", general_answer="Paris.")
-    )
-    with TestClient(create_app(notebook(client=not_found))) as c:
+def test_whole_document_fallback_retrieval_only_and_outage() -> None:
+    with TestClient(create_app(notebook(client=StubClient(NOT_FOUND, FOUND)))) as c:
+        add(c)
+        data = ask(c, "zebrafish", strategy="sparse")
+        assert data["status"] == "found" and data["answered_from"] == "document"
+        fallback = data["fallback"]
+        assert fallback["used"] and fallback["first_status"] == "not_found"  # type: ignore[index]
+        assert fallback["passages_read"] == fallback["total_passages"]  # type: ignore[index]
+    with TestClient(create_app(notebook(client=StubClient(NOT_FOUND)))) as c:
         add(c)
         data = ask(c, OFF_TOPIC_QUESTION)
-        assert data["status"] == "not_found" and data["general_answer"] == "Paris."
-        assert data["missing"] == "Not in the file." and data["passages"]
+        assert data["status"] == "not_found" and data["missing"]
     with TestClient(create_app(notebook())) as c:
         add(c)
-        data = ask(c, "zebrafish", algorithm="dfs", generate=False)
-        assert data["status"] == "search_only" and data["claims"] == []
+        data = ask(c, "zebrafish", generate=False)
+        assert data["status"] == "retrieval_only" and data["claims"] == []
     outage = StubClient(error=GenerationUnavailableError("busy", status_code=503))
     with TestClient(create_app(notebook(client=outage))) as c:
         add(c)
@@ -169,7 +170,7 @@ def test_bad_uploads_and_queries_are_rejected(client: TestClient) -> None:
     assert dup.status_code == 422 and "already" in dup.json()["detail"]
     broken = client.post("/api/sources", files={"file": ("b.pdf", b"not a pdf", "application/pdf")})
     assert broken.status_code == 422
-    bad = {"question": "x", "algorithm": "nope", "sources": ["notes.txt"]}
+    bad = {"question": "x", "strategy": "bfs", "sources": ["notes.txt"]}
     assert client.post("/api/query", json=bad).status_code == 422
     blank = {"question": "   ", "sources": ["notes.txt"]}
     assert client.post("/api/query", json=blank).status_code == 422
