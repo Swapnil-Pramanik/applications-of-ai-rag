@@ -1,12 +1,9 @@
 // Types mirror api/schemas.py. The API computes everything (titles, footnote
-// numbers, gate marks, case studies); this app only draws it.
+// numbers, algorithm labels, search costs, case studies); this app only draws it.
 
-export type Status =
-  | "answered"
-  | "refused_by_gate"
-  | "refused_by_model"
-  | "retrieval_only"
-  | "error";
+export type Status = "found" | "partial" | "not_found" | "search_only" | "error";
+
+export type Family = "uninformed" | "informed" | "local";
 
 export interface Passage {
   rank: number;
@@ -14,7 +11,6 @@ export interface Passage {
   source_filename: string;
   page_number: number;
   score: number;
-  passed_gate: boolean | null;
   text: string;
 }
 
@@ -26,23 +22,27 @@ export interface Citation {
   quote: string;
 }
 
-export interface Gate {
-  passed: boolean;
-  threshold: number;
-  top_score: number | null;
-  reason: string;
+export interface SearchStats {
+  nodes_expanded: number;
+  max_frontier: number;
+  total_nodes: number;
+  ms: number;
+  goals_found: number | null;
+  trace: string[];
 }
 
 export interface QueryResponse {
   question: string;
-  strategy: string;
-  strategy_label: string;
+  algorithm: string;
+  algorithm_label: string;
+  family: Family;
   status: Status;
   claims: { text: string; sources: number[] }[];
   sources: Citation[];
-  abstain_reason: string | null;
+  missing: string | null;
+  general_answer: string | null;
   error: string | null;
-  gate: Gate | null;
+  search: SearchStats;
   passages: Passage[];
   seconds: number;
 }
@@ -64,11 +64,27 @@ export interface Source {
   case_studies: CaseStudy[];
 }
 
+export interface Algorithm {
+  key: string;
+  label: string;
+  family: Family;
+}
+
+export interface BenchmarkRow {
+  setting: string;
+  algorithm: string;
+  found: number;
+  n: number;
+  mean_expanded: number;
+  mean_frontier: number;
+  median_ms: number;
+}
+
 export interface Meta {
   llm: string;
-  strategies: { key: string; label: string }[];
-  gate_threshold: number;
+  algorithms: Algorithm[];
   max_upload_mb: number;
+  benchmark: BenchmarkRow[];
 }
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
@@ -101,9 +117,9 @@ export function addSource(file: File) {
 export const removeSource = (filename: string) =>
   call<void>(`/api/sources/${encodeURIComponent(filename)}`, { method: "DELETE" });
 
-export const ask = (question: string, strategy: string, generate: boolean, sources: string[]) =>
+export const ask = (question: string, algorithm: string, generate: boolean, sources: string[]) =>
   call<QueryResponse>("/api/query", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ question, strategy, generate, sources }),
+    body: JSON.stringify({ question, algorithm, generate, sources }),
   });

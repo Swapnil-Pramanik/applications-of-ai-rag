@@ -1,16 +1,11 @@
-"""The abstention gate, and the misuse it has to refuse.
+"""The confidence gate used by the legacy calibration harness (`make eval-calibrate`).
 
-The gate's failure modes are all silent — a threshold pointed at the wrong
-score doesn't raise, it just turns the abstention rate into a constant. So the
-tests here are mostly about the boundary conditions and the guard.
+The notebook app no longer uses a gate (it never refuses); these tests keep
+the eval-only gate and its calibration sweep honest.
 """
 
 from __future__ import annotations
 
-import pytest
-
-from app.generation.schema import ModelAnswer, ModelClaim
-from app.pipeline import QueryPipeline, UncalibratedGateError
 from app.retrieval.base import RetrievedChunk
 from app.retrieval.confidence import ConfidenceGate
 
@@ -24,39 +19,6 @@ def chunk(vector_id: int, score: float) -> RetrievedChunk:
         source_filename="paper.pdf",
         score=score,
     )
-
-
-class StubRetriever:
-    def __init__(self, chunks: list[RetrievedChunk]):
-        self._chunks = chunks
-        self.calls: list[tuple[str, int]] = []
-
-    def retrieve(self, query: str, k: int) -> list[RetrievedChunk]:
-        self.calls.append((query, k))
-        return self._chunks[:k]
-
-
-class StubClient:
-    def __init__(self, answer: ModelAnswer | None = None):
-        self._answer = answer or ModelAnswer(
-            sufficient_evidence=True,
-            claims=[ModelClaim(text="An answer.", source_ids=[1])],
-        )
-        self.calls = 0
-
-    def generate(self, prompt: str) -> ModelAnswer:
-        self.calls += 1
-        return self._answer
-
-
-class CalibratedStub(StubRetriever):
-    """A stub that truthfully declares its scores are cross-encoder logits."""
-
-    emits_calibrated_scores = True
-
-
-def reranking(chunks: list[RetrievedChunk]) -> CalibratedStub:
-    return CalibratedStub(chunks)
 
 
 # --- the gate itself -------------------------------------------------------
@@ -99,13 +61,7 @@ def test_min_supporting_chunks_abstains_on_a_single_weak_hit() -> None:
     assert "need 2" in decision.reason
 
 
-# --- the guard -------------------------------------------------------------
-
-
-def test_a_gate_behind_uncalibrated_scores_is_refused() -> None:
-    """Cosine and RRF scores are not logits — this would silently stop gating."""
-    with pytest.raises(UncalibratedGateError, match="cross-encoder logits"):
-        QueryPipeline(StubRetriever([chunk(0, 0.9)]), gate=ConfidenceGate(threshold=0.0))  # type: ignore[arg-type]
+# --- score calibration flags ------------------------------------------
 
 
 def test_the_real_retrievers_declare_their_score_calibration_honestly() -> None:
@@ -119,64 +75,6 @@ def test_the_real_retrievers_declare_their_score_calibration_honestly() -> None:
     assert DenseRetriever.emits_calibrated_scores is False
     assert SparseRetriever.emits_calibrated_scores is False
     assert HybridRetriever.emits_calibrated_scores is False
-
-
-def test_an_ungated_pipeline_accepts_any_retriever() -> None:
-    """The Day 11 ablation needs a no-gate arm to show what the gate buys."""
-    pipeline = QueryPipeline(StubRetriever([chunk(0, 0.9)]), client=StubClient())  # type: ignore[arg-type]
-    assert pipeline.answer("q").answered
-
-
-# --- the pipeline ----------------------------------------------------------
-
-
-def test_the_gate_abstains_without_spending_a_generation_call() -> None:
-    """The whole point of gating before generation rather than after."""
-    client = StubClient()
-    pipeline = QueryPipeline(
-        reranking([chunk(0, -8.0)]), gate=ConfidenceGate(threshold=0.0), client=client
-    )
-    result = pipeline.answer("q")
-
-    assert not result.answered
-    assert client.calls == 0
-
-
-def test_gate_and_model_abstentions_stay_distinguishable() -> None:
-    """Calibration needs to know which half refused, or it cannot tune either."""
-    gate_result = QueryPipeline(
-        reranking([chunk(0, -8.0)]), gate=ConfidenceGate(threshold=0.0), client=StubClient()
-    ).answer("q")
-    assert gate_result.abstain_source == "gate"
-
-    model_result = QueryPipeline(
-        reranking([chunk(0, 7.0)]),
-        gate=ConfidenceGate(threshold=0.0),
-        client=StubClient(ModelAnswer(sufficient_evidence=False, abstain_reason="nope")),
-    ).answer("q")
-    assert model_result.abstain_source == "model"
-
-
-def test_an_answered_result_has_no_abstain_source() -> None:
-    result = QueryPipeline(
-        reranking([chunk(0, 7.0)]), gate=ConfidenceGate(threshold=0.0), client=StubClient()
-    ).answer("q")
-    assert result.answered and result.abstain_source is None
-
-
-def test_the_result_keeps_every_retrieved_chunk_including_ones_the_gate_dropped() -> None:
-    """The demo shows what the reranker saw, not only what survived the gate."""
-    retrieved = [chunk(0, 7.0), chunk(1, -8.0)]
-    answered = QueryPipeline(
-        reranking(retrieved), gate=ConfidenceGate(threshold=0.0), client=StubClient()
-    ).answer("q")
-    refused = QueryPipeline(
-        reranking([chunk(2, -8.0)]), gate=ConfidenceGate(threshold=0.0), client=StubClient()
-    ).answer("q")
-
-    assert answered.retrieved == tuple(retrieved)
-    assert len(answered.gate.chunks) == 1
-    assert [c.vector_id for c in refused.retrieved] == [2]
 
 
 # --- calibration -----------------------------------------------------------

@@ -1,25 +1,20 @@
 """Turns the model's claimed source numbers into citations we can stand behind.
 
-This module is the trust boundary. Everything above it treats Gemini's output
-as a suggestion; everything below it is grounded in chunks the retriever
-actually returned. Three things happen here, in order:
+This module is the trust boundary. Everything above it treats the LLM's output
+as a suggestion; everything below it is grounded in passages the search
+actually returned.
 
 1. **Resolve.** A `source_id` of 3 becomes `chunks[2]`. Out-of-range and
-   duplicate ids are dropped, and the dropped ones are counted rather than
-   silently discarded — a model inventing source numbers is a real signal, and
-   Day 15's telemetry should be able to see it.
-2. **Enforce.** Under `require_citation_per_claim`, a claim left with zero
-   valid citations invalidates the whole answer and the service abstains.
-3. **Assemble.** Citations are built from our `RetrievedChunk` records, so
-   filename, page, and chunk index come from PyMuPDF and the ingestion
-   pipeline — never from the model's text.
+   duplicate ids are dropped and counted.
+2. **Enforce.** Under `require_citation_per_claim`, a claim with no valid
+   citation is removed, and the answer is marked `partial` (if anything is
+   left) or `not_found` (if nothing is), so the UI never shows an uncited claim
+   as coming from the documents.
+3. **Assemble.** Citations are built from our records of the passages, so
+   filename, page and chunk index never come from the model's text.
 
-**Why one bad claim abstains the whole answer rather than being dropped.**
-Dropping it would ship a partial answer that reads as complete, and the reader
-has no way to know a claim went missing. The Q5/Q6 promise is that every
-displayed claim is verifiable and that the system refuses rather than guesses;
-a silently truncated answer breaks both. It is the strict choice and it will
-cost answer rate — that trade is measured by the Day 11 abstention metrics.
+There is no refusal: the model's own `general_answer` is passed through as-is
+and the UI labels it as not coming from the documents.
 """
 
 from __future__ import annotations
@@ -53,43 +48,22 @@ def assemble(
     *,
     require_citation_per_claim: bool | None = None,
 ) -> Answer:
-    """Validate and ground the model's answer, or abstain."""
+    """Validate and ground the model's answer."""
     strict = (
         settings.require_citation_per_claim
         if require_citation_per_claim is None
         else require_citation_per_claim
     )
-
-    if not model_answer.sufficient_evidence:
-        return Answer(
-            answered=False,
-            abstain_reason=model_answer.abstain_reason
-            or "The retrieved sources do not answer this question.",
-        )
-
-    # The model can claim sufficient evidence and then produce nothing. Treat
-    # that as the abstention it actually is rather than shipping an empty answer.
-    if not model_answer.claims:
-        return Answer(
-            answered=False,
-            abstain_reason="The model reported sufficient evidence but produced no claims.",
-        )
-
+    evidence = model_answer.evidence
     claims: list[Claim] = []
     all_dropped: list[int] = []
+    removed = 0
     for model_claim in model_answer.claims:
         resolved, dropped = resolve_source_ids(model_claim.source_ids, chunks)
         all_dropped.extend(dropped)
-
         if not resolved and strict:
-            return Answer(
-                answered=False,
-                abstain_reason=(
-                    "The answer contained a claim that could not be traced to a retrieved source."
-                ),
-                dropped_source_ids=tuple(all_dropped),
-            )
-
+            removed += 1
+            continue
         claims.append(
             Claim(
                 text=model_claim.text,
@@ -97,4 +71,17 @@ def assemble(
             )
         )
 
-    return Answer(answered=True, claims=tuple(claims), dropped_source_ids=tuple(all_dropped))
+    if not claims:
+        evidence = "not_found"
+    elif removed and evidence == "found":
+        evidence = "partial"
+    missing = model_answer.missing
+    if evidence != "found" and not missing:
+        missing = "The passages the search found do not answer this."
+    return Answer(
+        evidence=evidence,
+        claims=tuple(claims),
+        missing=missing if evidence != "found" else "",
+        general_answer=model_answer.general_answer if evidence != "found" else "",
+        dropped_source_ids=tuple(all_dropped),
+    )

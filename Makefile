@@ -1,12 +1,7 @@
-.PHONY: setup demo api web test lint format typecheck corpus validate-golden eval eval-ablation eval-sweep eval-calibrate eval-ocr
+.PHONY: setup api web test lint format typecheck corpus validate-golden eval eval-ablation eval-sweep eval-calibrate eval-ocr eval-search
 
 setup:
 	uv sync
-
-# Streamlit demo on http://localhost:8501. `python -m` puts the repo root on
-# the import path so `app`, `eval` and `ui` import normally.
-demo:
-	uv run python -m streamlit run ui/streamlit_app.py
 
 # JSON API for the Next.js frontend on http://localhost:8000 (interactive docs at /docs).
 api:
@@ -62,3 +57,9 @@ eval-calibrate:
 # step). Needs Tesseract. No API calls. Writes eval/results/ocr-ablation.md.
 eval-ocr:
 	uv run python -m eval.harness.ocr_ablation
+
+# Compares BFS, DFS, greedy best-first, beam search and hill climbing on the 60
+# benchmark questions (found / nodes expanded / frontier / ms). No API calls.
+# Writes eval/results/search-comparison.md and .json.
+eval-search:
+	uv run python -m eval.harness.search_compare

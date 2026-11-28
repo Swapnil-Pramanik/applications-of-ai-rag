@@ -37,18 +37,12 @@ from app.retrieval.base import RetrievedChunk
 class GenerationUnavailableError(RuntimeError):
     """The upstream model could not be reached or failed.
 
-    **Deliberately not an abstention.** Abstaining means "the corpus does not
-    support an answer" and is a product decision we measure (Q6, and the Day 11
-    correct-abstention metric). A 503 means "Gemini is busy" and is an outage.
-    Folding one into the other would quietly inflate the abstention rate every
-    time the upstream had a bad afternoon, corrupting the exact number this
-    project uses to argue it does not hallucinate. The API layer maps this to
-    an error response, not to a normal answer payload.
+    An outage is not "the documents do not answer this": the service catches
+    it and still shows what the search found, with the reason.
 
     `status_code` is carried through because the two failures we actually
     measured want different handling: 503 ("high demand") is transient and
-    worth retrying, while 429 means the free-tier quota is spent and retrying
-    only makes it worse. Day 13 needs that distinction to choose a response.
+    worth retrying, while 429 means the free-tier quota is spent.
     """
 
     def __init__(self, message: str, status_code: int | None = None):
@@ -121,14 +115,10 @@ class GeminiClient:
         parsed = response.parsed
         # `response_schema` makes this the overwhelmingly common path, but the
         # SDK still types `parsed` as optional and it comes back None when the
-        # model hits `max_output_tokens` mid-object. Abstaining is the correct
-        # response to unparseable output: the alternative is raising, and a
-        # truncated answer is exactly when we least want to improvise.
+        # model hits `max_output_tokens` mid-object. That is reported as a
+        # failed call rather than dressed up as an answer.
         if not isinstance(parsed, ModelAnswer):
-            return ModelAnswer(
-                sufficient_evidence=False,
-                abstain_reason="The model did not return a well-formed answer.",
-            )
+            raise GenerationUnavailableError("Gemini did not return a well-formed answer.")
         return parsed
 
 
@@ -141,7 +131,7 @@ def generate_answer(
     """Retrieved chunks in, grounded and citation-checked answer out.
 
     Retrieval order is preserved into the prompt: the numbering the model cites
-    is the reranker's ranking, so source [1] is the best chunk. Nothing here
+    is the search algorithm's ranking, so source [1] is its best passage. Nothing here
     re-sorts, because `assemble` resolves ids positionally and a reorder would
     silently repoint every citation.
     """

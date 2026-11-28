@@ -1,6 +1,6 @@
 """The notebook: uploaded sources, their guides, and source-scoped questions.
 
-Wraps `DemoService` (retrieval, gate, Gemini answer: unchanged) and adds what a
+Wraps `DemoService` (search algorithm, then LLM answer) and adds what a
 NotebookLM-style app needs on top: per-source guides written in the
 background, and removal. State is in memory; a restart empties the notebook.
 """
@@ -17,11 +17,12 @@ from app.generation.gemini import GenerationUnavailableError
 from app.generation.guide import GuideClient, SourceGuide
 from app.generation.llm import guide_client
 from app.ingestion.parsers import parse_document
+from app.search.tree import SearchTree
 from ui.service import DemoResult, DemoService, UploadResult
 
 GuideStatus = Literal["pending", "ready", "failed"]
 
-# Off-topic for any upload, so it needs no LLM: the gate should refuse it.
+# Off-topic for any upload, so it needs no LLM to write it.
 OFF_TOPIC_QUESTION = "What is the capital of France?"
 
 
@@ -51,7 +52,10 @@ class SourceInfo:
     def case_studies(self) -> list[CaseStudy]:
         g = self.guide.guide
         off_topic = CaseStudy(
-            "off_topic", "Off-topic", OFF_TOPIC_QUESTION, "The gate refuses before calling the LLM"
+            "off_topic",
+            "Off-topic",
+            OFF_TOPIC_QUESTION,
+            "Not found in the documents; the model answers from general knowledge",
         )
         if g is None:
             return [off_topic]
@@ -62,14 +66,14 @@ class SourceInfo:
                 "multi_hop",
                 "Multi-hop",
                 g.multi_hop_question,
-                "Needs two separate passages; may fail (known weak spot)",
+                "Needs two separate passages; often only one is found",
             ),
             off_topic,
             CaseStudy(
                 "not_in_document",
                 "Not in document",
                 g.not_in_document_question,
-                "Refused: by the gate if nothing looks related, otherwise by the model",
+                "Not found in the documents; the model says so and gives its own answer",
             ),
         ]
 
@@ -142,7 +146,10 @@ class NotebookService:
         self._guides.pop(filename, None)
         self._ocr_pages.pop(filename, None)
 
+    def tree(self, sources: Collection[str]) -> SearchTree:
+        return self._demo.tree(sources)
+
     def ask(
-        self, question: str, strategy: str, *, generate: bool, sources: Collection[str]
+        self, question: str, algorithm: str, *, generate: bool, sources: Collection[str]
     ) -> DemoResult:
-        return self._demo.ask(question, strategy, generate=generate, sources=sources)
+        return self._demo.ask(question, algorithm, generate=generate, sources=sources)

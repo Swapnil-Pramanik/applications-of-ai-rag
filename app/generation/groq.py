@@ -7,18 +7,17 @@ another SDK: one POST is all either interface needs.
 
 It implements both `StructuredClient.generate` (cited answers) and
 `GuideClient.generate_guide` (per-upload guides), with the same prompts and
-the same Pydantic schemas as the Gemini path, so retrieval, the gate and
-citation checking cannot tell which provider answered.
+the same Pydantic schemas as the Gemini path, so search and citation checking
+cannot tell which provider answered.
 
 **Free-tier budget:** 8,000 tokens per minute for gpt-oss-120b, counting the
 prompt and the reserved reply. A guide reads only the first
 `groq_guide_max_chars` of a document, and reply budgets are capped (see
 `app/core/config.py`). A 413/429 from Groq is reported as an outage.
 
-Failure policy matches `gemini.py`: an HTTP error or timeout is an outage
-(`GenerationUnavailableError`), never an abstention; an answer that does not
-parse into the schema becomes an abstention, because improvising around
-malformed output is exactly how a citation gets invented.
+Failure policy matches `gemini.py`: an HTTP error, a timeout, or an answer
+that does not parse into the schema is reported as a failed call
+(`GenerationUnavailableError`), never shown as an answer.
 """
 
 from __future__ import annotations
@@ -133,11 +132,8 @@ class GroqClient:
         )
         try:
             return ModelAnswer.model_validate_json(content)
-        except (ValidationError, json.JSONDecodeError):
-            return ModelAnswer(
-                sufficient_evidence=False,
-                abstain_reason="The model did not return a well-formed answer.",
-            )
+        except (ValidationError, json.JSONDecodeError) as exc:
+            raise GenerationUnavailableError("Groq did not return a well-formed answer.") from exc
 
     def generate_guide(self, text: str) -> SourceGuide:
         content = self._complete(

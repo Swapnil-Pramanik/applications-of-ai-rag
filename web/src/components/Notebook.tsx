@@ -79,8 +79,9 @@ export default function Notebook() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [uploading, setUploading] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [strategy, setStrategy] = useState("hybrid+rerank");
+  const [algorithm, setAlgorithm] = useState("best_first");
   const [generate, setGenerate] = useState(true);
+  const [compare, setCompare] = useState(false);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [question, setQuestion] = useState("");
   const [sourcesOpen, setSourcesOpen] = useState<boolean | null>(null);
@@ -171,16 +172,33 @@ export default function Notebook() {
     if (!q || !canAsk) return;
     const id = nextId.current++;
     const names = selectedSources.map((s) => s.filename);
+    const algorithms = meta?.algorithms ?? [];
+    const algorithmLabel = algorithms.find((a) => a.key === algorithm)?.label ?? algorithm;
     setQuestion("");
     if (textarea.current) textarea.current.style.height = "";
-    setTurns((prev) => [...prev, { id, question: q, strategy, generate, sourceCount: names.length, caseStudy }]);
+    setTurns((prev) => [
+      ...prev,
+      { id, question: q, algorithm, algorithmLabel, generate, compare, sourceCount: names.length, caseStudy },
+    ]);
     requestAnimationFrame(() => {
       if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
     });
     const update = (patch: Partial<Turn>) =>
       setTurns((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
     try {
-      update({ result: await ask(q, strategy, generate, names) });
+      if (!compare) {
+        update({ result: await ask(q, algorithm, generate, names) });
+        return;
+      }
+      // One after another rather than in parallel, so the timings do not compete for the CPU.
+      const rows = [];
+      for (const a of algorithms) {
+        if (a.key !== algorithm) rows.push(await ask(q, a.key, false, names));
+      }
+      const result = await ask(q, algorithm, generate, names);
+      const order = algorithms.map((a) => a.key);
+      const comparison = [...rows, result].sort((x, y) => order.indexOf(x.algorithm) - order.indexOf(y.algorithm));
+      update({ result, comparison });
     } catch (e) {
       update({ error: (e as Error).message });
     }
@@ -280,8 +298,8 @@ export default function Notebook() {
               <div className="fade-up pt-10 text-center sm:pt-20">
                 <h1 className="text-3xl font-semibold tracking-tight">Ask your documents</h1>
                 <p className="mx-auto mt-3 max-w-md text-muted">
-                  Answers come only from the files you add, every claim is cited, and it tells you when the answer
-                  isn&apos;t there.
+                  Add files, pick a search algorithm (uninformed, informed or local) and see how much work each one
+                  does to find the answer. Every claim from your files is cited.
                 </p>
                 <button
                   type="button"
@@ -400,7 +418,7 @@ export default function Notebook() {
               </button>
             </form>
             <p className="mt-2 text-center text-[11px] text-faint">
-              Answers come only from your selected sources and can still be wrong. Check the citations.
+              Cited claims come from your selected sources; anything marked general knowledge does not. Check the citations.
             </p>
           </div>
         </footer>
@@ -410,10 +428,12 @@ export default function Notebook() {
         <GuidePanel
           meta={meta}
           guides={selectedSources}
-          strategy={strategy}
+          algorithm={algorithm}
           generate={generate}
-          onStrategy={setStrategy}
+          compare={compare}
+          onAlgorithm={setAlgorithm}
           onGenerate={setGenerate}
+          onCompare={setCompare}
         />
       </SidePanel>
     </div>

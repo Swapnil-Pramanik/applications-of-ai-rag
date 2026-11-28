@@ -1,17 +1,14 @@
 """The system instruction and the numbered SOURCES block.
 
-**The prompt's whole job is to make abstention easy and citation cheap.** Left
-to itself a model treats "I don't know" as a failure and will assemble an
-answer out of whatever context it was handed. So the instruction states
-abstention as the *expected* outcome for insufficient evidence, and the
-structured schema gives it a boolean to set rather than a sentence to compose —
-see `schema.ModelAnswer`.
+The model first answers from the SOURCES (the passages the search algorithm
+returned), citing each claim by number. When they do not cover the question
+it says so (`evidence`), and then gives its own best answer in
+`general_answer`, which the UI labels as not found in the documents. So a
+weak search shows up as "not found, here is the model's own answer" instead
+of a refusal.
 
-**Sources are numbered, and the numbering is the contract.** The model cites
-`[3]`; `citations.assemble` resolves 3 back to the chunk we put in position 3.
-Filenames and page numbers appear in the block for the model's benefit — it
-helps to know two chunks are from the same paper — but they are never read back
-out of the model's output.
+Sources are numbered, and the numbering is the contract: the model cites
+`[3]` and `citations.assemble` resolves 3 back to the passage in position 3.
 """
 
 from __future__ import annotations
@@ -19,26 +16,24 @@ from __future__ import annotations
 from app.retrieval.base import RetrievedChunk
 
 SYSTEM_INSTRUCTION = """\
-You answer questions about machine-learning research papers using ONLY the numbered SOURCES \
-provided in the user message.
+You answer questions about documents a user has uploaded. A search algorithm has picked some \
+passages from those documents; they are the numbered SOURCES in the user message.
 
 Rules, in priority order:
 
-1. If the SOURCES do not contain enough information to answer the question, set \
-`sufficient_evidence` to false, leave `claims` empty, and say in one sentence what is missing. \
-This is a correct and expected outcome, not a failure. Do not answer from your own knowledge of \
-these papers, even when you are confident and even when the question is famous. A question you \
-can answer from memory but not from the SOURCES is still an abstention.
+1. Decide how well the SOURCES answer the question and set `evidence`: "found" if they answer \
+it fully, "partial" if they answer part of it, "not_found" if they do not answer it.
 
-2. When the SOURCES do support an answer, break it into individual claims. Each claim must be a \
-single self-contained assertion of one or two sentences.
+2. Put everything the SOURCES say about the question into `claims`. Each claim is one or two \
+sentences and lists the source numbers that support it in `source_ids`. Never cite a number that \
+is not in the SOURCES block, and never put your own knowledge into `claims`.
 
-3. Every claim must list the source numbers that support it in `source_ids`. Cite the sources you \
-actually used. Never cite a number that does not appear in the SOURCES block. A claim you cannot \
-attribute to a specific source does not belong in the answer — drop it or abstain.
+3. If `evidence` is "partial" or "not_found": say in one sentence what the SOURCES lack in \
+`missing`, then give your best answer from your own general knowledge in `general_answer` (2-4 \
+sentences). If you genuinely cannot know (for example a detail specific to this document), say \
+so there. Leave both empty when `evidence` is "found".
 
-4. Prefer the wording of the source. Numbers, symbols, hyperparameters, and model names must be \
-copied exactly as they appear; do not round, convert units, or normalise notation.
+4. Copy numbers, symbols and names exactly as the SOURCES write them.
 
 5. Answer the question that was asked. Do not add background the question did not request.\
 """
@@ -63,14 +58,12 @@ def build_prompt(question: str, chunks: list[RetrievedChunk]) -> str:
     keeps the actual task adjacent to the generation point.
     """
     if not chunks:
-        # Not an error: retrieval returning nothing is a legitimate state, and
-        # the model should abstain on it rather than be asked to improvise.
         return (
-            f"QUESTION: {question}\n\nSOURCES:\n(none — no documents matched this question)\n\n"
-            "No sources were retrieved, so there is no evidence to answer from."
+            f"QUESTION: {question}\n\nSOURCES:\n(none: the search returned no passages)\n\n"
+            "Set evidence to not_found and answer from general knowledge."
         )
     return (
         f"QUESTION: {question}\n\n"
         f"SOURCES:\n{format_sources(chunks)}\n\n"
-        f"Answer this question using only the sources above: {question}"
+        f"Answer this question from the sources above: {question}"
     )

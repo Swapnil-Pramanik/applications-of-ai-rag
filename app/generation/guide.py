@@ -1,18 +1,18 @@
 """Source guide: one Gemini call per uploaded file, for the notebook UI.
 
 Reads the start of a document and returns a short summary plus one question
-for each demo case study, so the abstention behaviour can be shown on *any*
-uploaded file, not just the 18 papers it was calibrated on:
+for each demo case study, so the search algorithms can be compared on *any*
+uploaded file, not just the 18 benchmark papers:
 
 | case | what the system should do |
 |---|---|
-| fact | answer from a single passage, with a citation |
+| fact | find one passage and answer from it, with a citation |
 | comparison | answer by combining two parts of the document |
-| multi_hop | needs two separate passages in the top 5; may fail (the known weak spot) |
-| not_in_document | sounds on-topic but the document never says; the *model* should refuse |
+| multi_hop | needs two separate passages in the top 5; often only one is found |
+| not_in_document | sounds on-topic but never answered; not found, model answers itself |
 
-(The off-topic case needs no LLM: any question unrelated to the file works,
-and the *gate* should refuse it before Gemini is called.)
+(The off-topic case needs no LLM to write: any question unrelated to the file
+works, and it should come back as not found.)
 
 The questions are suggestions written by an LLM, not verified labels: a
 "not in document" question can turn out to be answerable. They are for

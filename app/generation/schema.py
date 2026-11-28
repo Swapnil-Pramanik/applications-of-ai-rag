@@ -21,6 +21,7 @@ doc + page + chunk ID that a reader can go verify.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -37,26 +38,40 @@ class ModelClaim(BaseModel):
     )
 
 
-class ModelAnswer(BaseModel):
-    """The structured output schema handed to Gemini as `response_schema`.
+Evidence = Literal["found", "partial", "not_found"]
 
-    `sufficient_evidence` is the model-side half of the Q6 abstention policy.
-    It is a separate boolean rather than a magic string in `answer` because a
-    sentinel the model has to spell correctly is a sentinel it will eventually
-    misspell — and a missed abstention is a hallucination shipped with a
-    citation attached to it.
+
+class ModelAnswer(BaseModel):
+    """The structured output schema handed to the LLM.
+
+    The model never refuses outright. It says how well the passages the search
+    returned cover the question (`evidence`), answers from them with citations
+    (`claims`), and when they fall short it adds its own best answer in
+    `general_answer`, which the UI labels as not coming from the documents.
+    `evidence` is a fixed set of values rather than free text so the UI can
+    rely on it.
     """
 
-    sufficient_evidence: bool = Field(
-        description="True only if the SOURCES below actually answer the question."
+    evidence: Evidence = Field(
+        description=(
+            "found: the SOURCES fully answer the question. partial: they answer part of it. "
+            "not_found: they do not answer it."
+        )
     )
     claims: list[ModelClaim] = Field(
         default_factory=list,
-        description="The answer, decomposed into individually-cited claims. Empty when abstaining.",
+        description="What the SOURCES say, as individually cited claims. Empty when not_found.",
     )
-    abstain_reason: str = Field(
+    missing: str = Field(
         default="",
-        description="When sufficient_evidence is false, one sentence on what is missing.",
+        description="When evidence is partial or not_found: one sentence on what the SOURCES lack.",
+    )
+    general_answer: str = Field(
+        default="",
+        description=(
+            "When evidence is partial or not_found: your best answer from general knowledge, "
+            "2-4 sentences. Empty when found."
+        ),
     )
 
 
@@ -92,14 +107,14 @@ class Claim:
 
 @dataclass(frozen=True)
 class Answer:
-    """What the API returns. `answered=False` is a first-class outcome, not an error."""
+    """What the API returns: a cited part from the documents, and/or the model's own answer."""
 
-    answered: bool
+    evidence: Evidence
     claims: tuple[Claim, ...] = ()
-    abstain_reason: str = ""
+    missing: str = ""
+    general_answer: str = ""
     # Kept for observability rather than display: a nonzero count means the
-    # model invented source numbers, which is worth a metric and an alert
-    # long before it is worth showing a user.
+    # model invented source numbers.
     dropped_source_ids: tuple[int, ...] = ()
 
     @property

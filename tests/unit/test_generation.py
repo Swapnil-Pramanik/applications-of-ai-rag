@@ -1,10 +1,10 @@
 """Generation tests — the trust boundary, not the SDK.
 
 Nothing here touches the network. What is worth testing is every way the model
-can hand back something we must not ship: invented source numbers, claims with
-no citations at all, a claimed answer with no content, and unparseable output.
-Each of those produces a plausible-looking wrong answer if unguarded, which is
-the failure class this project exists to avoid.
+can hand back something we must not show as coming from the documents:
+invented source numbers, uncited claims, "found" with no content, and
+unparseable output. And that "not found" carries the model's own answer
+instead of a refusal.
 """
 
 from __future__ import annotations
@@ -89,40 +89,48 @@ def test_duplicate_source_ids_cite_once() -> None:
     assert len(resolved) == 1 and dropped == []
 
 
-# --- assembly and the abstention policy ------------------------------------
+# --- assembly: found, partial, not found ---------------------------------
 
 
 def test_a_supported_answer_carries_citations_built_from_our_records() -> None:
     model_answer = ModelAnswer(
-        sufficient_evidence=True,
+        evidence="found",
         claims=[ModelClaim(text="They used Adam with beta_2 = 0.98.", source_ids=[1])],
     )
     answer = assemble(model_answer, CHUNKS)
 
-    assert answer.answered
+    assert answer.evidence == "found"
     citation = answer.claims[0].citations[0]
     # Page and filename come from ingestion, never from the model's text.
     assert (citation.source_filename, citation.page_number) == ("1706.03762.pdf", 7)
     assert citation.vector_id == 0
 
 
-def test_the_model_abstaining_is_passed_through() -> None:
+def test_not_found_carries_the_models_own_answer_instead_of_refusing() -> None:
     answer = assemble(
-        ModelAnswer(sufficient_evidence=False, abstain_reason="No source discusses this."), CHUNKS
+        ModelAnswer(
+            evidence="not_found",
+            missing="No source gives the training cost.",
+            general_answer="Roughly a few thousand dollars of GPU time.",
+        ),
+        CHUNKS,
     )
-    assert not answer.answered
-    assert answer.abstain_reason == "No source discusses this."
+    assert answer.evidence == "not_found"
+    assert answer.claims == ()
+    assert answer.missing == "No source gives the training cost."
+    assert answer.general_answer.startswith("Roughly")
 
 
-def test_claiming_evidence_while_producing_nothing_is_an_abstention() -> None:
-    answer = assemble(ModelAnswer(sufficient_evidence=True, claims=[]), CHUNKS)
-    assert not answer.answered
+def test_found_with_no_claims_becomes_not_found() -> None:
+    answer = assemble(ModelAnswer(evidence="found", claims=[]), CHUNKS)
+    assert answer.evidence == "not_found"
+    assert answer.missing  # a default reason is filled in
 
 
-def test_an_uncited_claim_abstains_the_whole_answer_under_the_strict_policy() -> None:
-    """A partial answer reads as complete — the reader cannot see what was dropped."""
+def test_an_uncited_claim_is_removed_and_the_answer_downgraded_to_partial() -> None:
+    """An uncited claim must never be shown as coming from the documents."""
     model_answer = ModelAnswer(
-        sufficient_evidence=True,
+        evidence="found",
         claims=[
             ModelClaim(text="They used Adam.", source_ids=[1]),
             ModelClaim(text="It was trained on 8 GPUs.", source_ids=[9]),
@@ -130,25 +138,38 @@ def test_an_uncited_claim_abstains_the_whole_answer_under_the_strict_policy() ->
     )
     answer = assemble(model_answer, CHUNKS, require_citation_per_claim=True)
 
-    assert not answer.answered
+    assert answer.evidence == "partial"
+    assert [c.text for c in answer.claims] == ["They used Adam."]
     assert answer.dropped_source_ids == (9,)
+
+
+def test_a_general_answer_is_dropped_when_the_sources_fully_answer() -> None:
+    answer = assemble(
+        ModelAnswer(
+            evidence="found",
+            claims=[ModelClaim(text="A.", source_ids=[1])],
+            general_answer="Should not be shown.",
+        ),
+        CHUNKS,
+    )
+    assert answer.general_answer == ""
 
 
 def test_the_lenient_policy_keeps_the_claim_but_still_records_the_drop() -> None:
     model_answer = ModelAnswer(
-        sufficient_evidence=True,
+        evidence="found",
         claims=[ModelClaim(text="It was trained on 8 GPUs.", source_ids=[9])],
     )
     answer = assemble(model_answer, CHUNKS, require_citation_per_claim=False)
 
-    assert answer.answered
+    assert answer.evidence == "found"
     assert answer.claims[0].citations == ()
     assert answer.dropped_source_ids == (9,)
 
 
 def test_citations_are_deduplicated_across_claims_in_first_use_order() -> None:
     model_answer = ModelAnswer(
-        sufficient_evidence=True,
+        evidence="found",
         claims=[
             ModelClaim(text="Adam, beta_2 = 0.98.", source_ids=[1]),
             ModelClaim(text="Adam's default is 0.999.", source_ids=[3, 1]),
@@ -161,7 +182,7 @@ def test_citations_are_deduplicated_across_claims_in_first_use_order() -> None:
 def test_a_long_chunk_is_truncated_in_the_quote_but_not_in_the_record() -> None:
     long_chunk = chunk(0, "x" * 500)
     answer = assemble(
-        ModelAnswer(sufficient_evidence=True, claims=[ModelClaim(text="A.", source_ids=[1])]),
+        ModelAnswer(evidence="found", claims=[ModelClaim(text="A.", source_ids=[1])]),
         [long_chunk],
     )
     quote = answer.claims[0].citations[0].quote
@@ -172,16 +193,16 @@ def test_a_long_chunk_is_truncated_in_the_quote_but_not_in_the_record() -> None:
 
 
 def test_generate_answer_preserves_retrieval_order_into_the_numbering() -> None:
-    """Source [1] must be the reranker's best chunk — a reorder repoints every citation."""
+    """Source [1] must be the search's best passage; a reorder repoints every citation."""
     stub = StubClient(
         ModelAnswer(
-            sufficient_evidence=True,
+            evidence="found",
             claims=[ModelClaim(text="beta_2 = 0.98.", source_ids=[1])],
         )
     )
     answer = generate_answer("Which optimizer?", CHUNKS, client=stub)
 
-    assert answer.answered
+    assert answer.evidence == "found"
     assert answer.claims[0].citations[0].vector_id == CHUNKS[0].vector_id
     assert "[1] 1706.03762.pdf" in stub.prompts[0]
 
@@ -189,7 +210,7 @@ def test_generate_answer_preserves_retrieval_order_into_the_numbering() -> None:
 def test_answer_text_joins_claims() -> None:
     stub = StubClient(
         ModelAnswer(
-            sufficient_evidence=True,
+            evidence="found",
             claims=[
                 ModelClaim(text="They used Adam.", source_ids=[1]),
                 ModelClaim(text="Beta_2 was 0.98.", source_ids=[1]),
@@ -201,19 +222,15 @@ def test_answer_text_joins_claims() -> None:
 
 
 def test_empty_answer_has_no_text_and_no_citations() -> None:
-    assert Answer(answered=False).text == ""
-    assert Answer(answered=False).citations == ()
+    assert Answer(evidence="not_found").text == ""
+    assert Answer(evidence="not_found").citations == ()
 
 
 # --- the client wrapper, without the network ------------------------------
 
 
-def test_unparseable_model_output_becomes_an_abstention_not_an_exception() -> None:
-    """`parsed` comes back None when the model is cut off by max_output_tokens.
-
-    Truncated output is precisely when improvising is worst, so the correct
-    response is to abstain rather than raise or salvage.
-    """
+def test_unparseable_model_output_is_a_failed_call_not_an_answer() -> None:
+    """`parsed` comes back None when the model is cut off by max_output_tokens."""
 
     class Truncated:
         parsed = None
@@ -225,11 +242,10 @@ def test_unparseable_model_output_becomes_an_abstention_not_an_exception() -> No
     class FakeSDKClient:
         models = FakeModels()
 
-    from app.generation.gemini import GeminiClient
+    from app.generation.gemini import GeminiClient, GenerationUnavailableError
 
-    model_answer = GeminiClient(client=FakeSDKClient()).generate("prompt")  # type: ignore[arg-type]
-    assert not model_answer.sufficient_evidence
-    assert "well-formed" in model_answer.abstain_reason
+    with pytest.raises(GenerationUnavailableError, match="well-formed"):
+        GeminiClient(client=FakeSDKClient()).generate("prompt")  # type: ignore[arg-type]
 
 
 def test_building_a_client_without_an_api_key_fails_loudly_but_only_when_used() -> None:
@@ -247,8 +263,8 @@ def test_building_a_client_without_an_api_key_fails_loudly_but_only_when_used() 
         config.settings.gemini_api_key = original
 
 
-def test_an_upstream_failure_is_an_outage_not_an_abstention() -> None:
-    """503 must not inflate the abstention rate — that number is a product claim."""
+def test_an_upstream_failure_is_an_outage() -> None:
+    """A 503 is reported as an outage, never shown as an answer."""
     from google.genai import errors
 
     from app.generation.gemini import GeminiClient, GenerationUnavailableError

@@ -35,7 +35,7 @@ def chat(content: str) -> httpx.Response:
 
 
 def test_an_answer_is_parsed_and_the_request_carries_the_schema() -> None:
-    answer = ModelAnswer(sufficient_evidence=True, claims=[{"text": "h = 8.", "source_ids": [1]}])  # type: ignore[list-item]
+    answer = ModelAnswer(evidence="found", claims=[{"text": "h = 8.", "source_ids": [1]}])  # type: ignore[list-item]
     client, sent = client_returning(lambda r: chat(answer.model_dump_json()))
     assert client.generate("prompt") == answer
     body = sent[0]
@@ -44,10 +44,10 @@ def test_an_answer_is_parsed_and_the_request_carries_the_schema() -> None:
     assert [m["role"] for m in body["messages"]] == ["system", "user"]  # type: ignore[union-attr]
 
 
-def test_malformed_output_is_an_abstention_not_an_exception() -> None:
+def test_malformed_output_is_a_failed_call_not_an_answer() -> None:
     client, _ = client_returning(lambda r: chat("not json"))
-    result = client.generate("prompt")
-    assert not result.sufficient_evidence and "well-formed" in result.abstain_reason
+    with pytest.raises(GenerationUnavailableError, match="well-formed"):
+        client.generate("prompt")
 
 
 def test_http_errors_and_timeouts_are_outages_with_status() -> None:

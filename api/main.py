@@ -1,9 +1,9 @@
 """FastAPI app for the notebook UI: `make api` serves it on http://localhost:8000 (docs at /docs).
 
 NotebookLM-style: the notebook starts empty, you add sources, and every
-question is answered only from the sources you select. Each route is a thin
-wrapper over `NotebookService`, which wraps the same `DemoService` the eval
-harness measures. Deliberately no auth, database, rate limiting or streaming:
+question searches only the sources you select, with the search algorithm you
+pick. Each route is a thin wrapper over `NotebookService`, which wraps
+`DemoService`. Deliberately no auth, database, rate limiting or streaming:
 this is a local demo backend, and state lives in memory until restart.
 """
 
@@ -21,19 +21,20 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from api.notebook import NotebookService
 from api.schemas import (
+    AlgorithmOut,
     MetaResponse,
     QueryRequest,
     QueryResponse,
     SourceOut,
-    StrategyOut,
+    load_benchmark,
     source_out,
     to_response,
 )
-from app.core.config import settings
 from app.generation.llm import llm_label
 from app.ingestion.parsers import UnsupportedFormatError
+from app.search.algorithms import ALGORITHMS
 from eval.harness.corpus_index import EvalCorpus
-from ui.service import STRATEGY_LABELS, DemoService, NoSourcesError, UploadError
+from ui.service import DemoService, NoSourcesError, UploadError
 
 MAX_UPLOAD_MB = 20
 ALLOWED_SUFFIXES = (".pdf", ".docx", ".txt", ".md", ".png", ".jpg", ".jpeg")
@@ -74,9 +75,12 @@ def create_app(notebook: NotebookService | None = None) -> FastAPI:
     def meta() -> MetaResponse:
         return MetaResponse(
             llm=llm_label(),
-            strategies=[StrategyOut(key=k, label=v) for k, v in STRATEGY_LABELS.items()],
-            gate_threshold=settings.confidence_threshold,
+            algorithms=[
+                AlgorithmOut(key=key, label=label, family=family)
+                for key, (label, family) in ALGORITHMS.items()
+            ],
             max_upload_mb=MAX_UPLOAD_MB,
+            benchmark=load_benchmark(),
         )
 
     @app.get("/api/sources", response_model=list[SourceOut])
@@ -114,16 +118,17 @@ def create_app(notebook: NotebookService | None = None) -> FastAPI:
 
     @app.post("/api/query", response_model=QueryResponse)
     def query(body: QueryRequest, nb: Notebook) -> QueryResponse:
-        if body.strategy not in STRATEGY_LABELS:
-            raise HTTPException(422, f"unknown strategy {body.strategy!r}")
+        if body.algorithm not in ALGORITHMS:
+            raise HTTPException(422, f"unknown algorithm {body.algorithm!r}")
         question = body.question.strip()
         if not question:
             raise HTTPException(422, "question is empty")
         try:
-            result = nb.ask(question, body.strategy, generate=body.generate, sources=body.sources)
+            result = nb.ask(question, body.algorithm, generate=body.generate, sources=body.sources)
+            total_nodes = len(nb.tree(body.sources))
         except NoSourcesError as error:
             raise HTTPException(422, str(error)) from error
-        return to_response(result)
+        return to_response(result, total_nodes)
 
     return app
 

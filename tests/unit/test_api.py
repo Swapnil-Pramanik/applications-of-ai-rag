@@ -12,15 +12,14 @@ from api.main import create_app
 from api.notebook import OFF_TOPIC_QUESTION, NotebookService
 from app.generation.gemini import GenerationUnavailableError
 from app.generation.guide import SourceGuide
-from app.ingestion.embedder import Embedder
+from app.generation.schema import ModelAnswer
 from eval.harness.corpus_index import EvalCorpus
 from tests.unit.test_guide import GUIDE
 from tests.unit.test_ocr import needs_tesseract, text_page
-from tests.unit.test_ui_service import FixedReranker, OnesModel, StubClient
+from tests.unit.test_ui_service import StubClient, ones_embedder
 from ui.service import DemoService
 
-# Several chunks, with "zebrafish" in only one: BM25's IDF needs a few chunks to
-# score anything (on a 1-2 chunk document every term's IDF is <= 0).
+# Several chunks, with "zebrafish" in only one.
 FILLER = "".join(
     f"Paragraph {i} discusses unrelated topic number {i} at length. " * 6 + "\n\n" for i in range(6)
 )
@@ -43,15 +42,8 @@ class StubGuides:
         return GUIDE
 
 
-def notebook(
-    score: float = 5.0, client: StubClient | None = None, guides: StubGuides | None = None
-) -> NotebookService:
-    demo = DemoService(
-        EvalCorpus.empty(),
-        reranker=FixedReranker(score),
-        client=client or StubClient(),
-        embedder=Embedder(model=OnesModel()),  # type: ignore[arg-type]
-    )
+def notebook(client: StubClient | None = None, guides: StubGuides | None = None) -> NotebookService:
+    demo = DemoService(EvalCorpus.empty(), client=client or StubClient(), embedder=ones_embedder())
     return NotebookService(demo, guide_client=guides or StubGuides(), runner=lambda job: job())
 
 
@@ -80,9 +72,15 @@ def test_the_notebook_starts_empty(client: TestClient) -> None:
     assert client.get("/api/health").json() == {"status": "ok", "sources": 0, "chunks": 0}
     assert client.get("/api/sources").json() == []
     meta = client.get("/api/meta").json()
-    assert meta["gate_threshold"] == -2.0 and {s["key"] for s in meta["strategies"]} >= {
-        "hybrid+rerank"
-    }
+    assert [a["key"] for a in meta["algorithms"]] == [
+        "bfs",
+        "dfs",
+        "best_first",
+        "beam",
+        "hill_climbing",
+    ]
+    assert {a["family"] for a in meta["algorithms"]} == {"uninformed", "informed", "local"}
+    assert isinstance(meta["benchmark"], list)
 
 
 def test_asking_before_adding_a_source_is_rejected(client: TestClient) -> None:
@@ -112,29 +110,44 @@ def test_a_failed_guide_still_leaves_the_source_usable() -> None:
         source = add(c)
         assert source["guide_status"] == "failed" and "busy" in str(source["guide_error"])
         assert [x["kind"] for x in source["case_studies"]] == ["off_topic"]  # type: ignore[attr-defined]
-        assert ask(c, "zebrafish")["status"] == "answered"
+        assert ask(c, "zebrafish")["status"] == "found"
     assert "zebrafish" in guides.texts[0]
 
 
 def test_answers_come_only_from_the_selected_source(client: TestClient) -> None:
     add(client)
     add(client, ("other.md", (FILLER + "Zebrafish bananas are yellow.").encode(), "text/markdown"))
-    data = ask(client, "zebrafish", strategy="sparse+rerank")
-    assert data["status"] == "answered"
+    data = ask(client, "zebrafish", algorithm="bfs")
+    assert data["status"] == "found"
     assert {p["source_filename"] for p in data["passages"]} == {"notes.txt"}  # type: ignore[attr-defined]
     assert data["sources"][0]["title"] == "notes.txt"  # type: ignore[index]
 
 
-def test_gate_refusal_retrieval_only_and_outage() -> None:
-    with TestClient(create_app(notebook(score=-9.0))) as c:
+def test_search_costs_are_reported(client: TestClient) -> None:
+    add(client)
+    bfs = ask(client, "zebrafish optimizer", algorithm="bfs", generate=False)
+    best = ask(client, "zebrafish optimizer", algorithm="best_first", generate=False)
+    for data in (bfs, best):
+        search = data["search"]
+        assert search["nodes_expanded"] > 0 and search["total_nodes"] > 0  # type: ignore[index]
+        assert search["trace"][0] == "Notebook"  # type: ignore[index]
+    assert bfs["family"] == "uninformed" and bfs["search"]["goals_found"] is not None  # type: ignore[index]
+    assert best["family"] == "informed" and best["search"]["goals_found"] is None  # type: ignore[index]
+
+
+def test_not_found_search_only_and_outage() -> None:
+    not_found = StubClient(
+        ModelAnswer(evidence="not_found", missing="Not in the file.", general_answer="Paris.")
+    )
+    with TestClient(create_app(notebook(client=not_found))) as c:
         add(c)
         data = ask(c, OFF_TOPIC_QUESTION)
-        assert data["status"] == "refused_by_gate" and data["gate"]["passed"] is False  # type: ignore[index]
-        assert ask(c, "x", generate=False)["status"] == "refused_by_gate"
+        assert data["status"] == "not_found" and data["general_answer"] == "Paris."
+        assert data["missing"] == "Not in the file." and data["passages"]
     with TestClient(create_app(notebook())) as c:
         add(c)
-        data = ask(c, "zebrafish", strategy="sparse", generate=False)
-        assert data["status"] == "retrieval_only" and data["gate"] is None
+        data = ask(c, "zebrafish", algorithm="dfs", generate=False)
+        assert data["status"] == "search_only" and data["claims"] == []
     outage = StubClient(error=GenerationUnavailableError("busy", status_code=503))
     with TestClient(create_app(notebook(client=outage))) as c:
         add(c)
@@ -156,7 +169,7 @@ def test_bad_uploads_and_queries_are_rejected(client: TestClient) -> None:
     assert dup.status_code == 422 and "already" in dup.json()["detail"]
     broken = client.post("/api/sources", files={"file": ("b.pdf", b"not a pdf", "application/pdf")})
     assert broken.status_code == 422
-    bad = {"question": "x", "strategy": "nope", "sources": ["notes.txt"]}
+    bad = {"question": "x", "algorithm": "nope", "sources": ["notes.txt"]}
     assert client.post("/api/query", json=bad).status_code == 422
     blank = {"question": "   ", "sources": ["notes.txt"]}
     assert client.post("/api/query", json=blank).status_code == 422
