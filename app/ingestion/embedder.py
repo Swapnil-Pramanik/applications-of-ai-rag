@@ -59,6 +59,11 @@ class Embedder:
         return self._model_name
 
     @property
+    def loaded(self) -> bool:
+        """Whether the model is in memory yet (the first use loads it, ~5-10 s)."""
+        return self._model is not None
+
+    @property
     def model(self) -> SentenceTransformer:
         if self._model is None:
             self._model = _load_model(self._model_name)

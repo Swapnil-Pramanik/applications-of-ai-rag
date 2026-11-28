@@ -10,14 +10,16 @@ this is a local demo backend, and state lives in memory until restart.
 from __future__ import annotations
 
 import tempfile
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 
 from api.notebook import NotebookService
 from api.schemas import (
@@ -45,6 +47,39 @@ from ui.service import (
 )
 
 MAX_UPLOAD_MB = 20
+
+
+class UploadProgressOut(BaseModel):
+    stage: str  # receiving | reading | ocr | loading_models | indexing | finishing
+    done: int
+    total: int
+
+
+class UploadTracker:
+    """Progress of uploads in flight, keyed by an id the browser chooses.
+
+    The browser polls `GET /api/uploads/{id}` while its `POST /api/sources`
+    runs, to draw a real progress bar for the slow part (reading pages,
+    indexing passages). Entries are removed when the upload finishes.
+    """
+
+    def __init__(self) -> None:
+        self._state: dict[str, UploadProgressOut] = {}
+        self._lock = threading.Lock()
+
+    def update(self, upload_id: str, stage: str, done: int, total: int) -> None:
+        with self._lock:
+            self._state[upload_id] = UploadProgressOut(stage=stage, done=done, total=total)
+
+    def get(self, upload_id: str) -> UploadProgressOut | None:
+        with self._lock:
+            return self._state.get(upload_id)
+
+    def finish(self, upload_id: str) -> None:
+        with self._lock:
+            self._state.pop(upload_id, None)
+
+
 ALLOWED_SUFFIXES = (".pdf", ".docx", ".txt", ".md", ".png", ".jpg", ".jpeg")
 
 
@@ -64,6 +99,7 @@ def create_app(notebook: NotebookService | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.notebook = notebook if notebook is not None else empty_notebook()
+        app.state.uploads = UploadTracker()
         yield
 
     app = FastAPI(title="Notebook API", version="2.0", lifespan=lifespan)
@@ -103,8 +139,21 @@ def create_app(notebook: NotebookService | None = None) -> FastAPI:
     def list_sources(nb: Notebook) -> list[SourceOut]:
         return [source_out(s) for s in nb.sources()]
 
+    @app.get("/api/uploads/{upload_id}", response_model=UploadProgressOut)
+    def upload_progress(upload_id: str, request: Request) -> UploadProgressOut:
+        progress = request.app.state.uploads.get(upload_id)
+        if progress is None:
+            raise HTTPException(404, "no upload in progress with that id")
+        result: UploadProgressOut = progress
+        return result
+
     @app.post("/api/sources", response_model=SourceOut)
-    async def add_source(file: UploadFile, nb: Notebook) -> SourceOut:
+    async def add_source(
+        file: UploadFile,
+        nb: Notebook,
+        request: Request,
+        upload_id: Annotated[str | None, Query(max_length=64)] = None,
+    ) -> SourceOut:
         # Path(...).name drops any directory part a client sends in the filename.
         name = Path(file.filename or "").name
         if not name.lower().endswith(ALLOWED_SUFFIXES):
@@ -113,16 +162,27 @@ def create_app(notebook: NotebookService | None = None) -> FastAPI:
         if len(data) > MAX_UPLOAD_MB * 1024 * 1024:
             raise HTTPException(413, f"file is larger than {MAX_UPLOAD_MB} MB")
 
+        tracker: UploadTracker = request.app.state.uploads
+        progress = (
+            (lambda stage, done, total: tracker.update(upload_id, stage, done, total))
+            if upload_id
+            else None
+        )
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / name
             path.write_bytes(data)
+            if progress:
+                progress("receiving", 1, 1)
             try:
                 # Parsing and embedding are CPU-bound; keep them off the event loop.
-                await run_in_threadpool(nb.add_source, path)
+                await run_in_threadpool(nb.add_source, path, progress)
             except (UploadError, UnsupportedFormatError) as error:
                 raise HTTPException(422, str(error)) from error
             except Exception as error:  # a corrupt PDF raises from deep inside PyMuPDF
                 raise HTTPException(422, f"could not read {name}: {error}") from error
+            finally:
+                if upload_id:
+                    tracker.finish(upload_id)
         return next(source_out(s) for s in nb.sources() if s.filename == name)
 
     @app.delete("/api/sources/{filename}", status_code=204)

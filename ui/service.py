@@ -51,7 +51,7 @@ from app.generation.gemini import GenerationUnavailableError, StructuredClient, 
 from app.generation.planner import PlannerClient, QueryPlan, build_plan_prompt
 from app.generation.schema import Answer, Citation, Claim, Exchange
 from app.ingestion.embedder import Embedder
-from app.ingestion.parsers import PageContent, parse_document
+from app.ingestion.parsers import PageContent, Progress, parse_document
 from app.ingestion.pipeline import EmbeddedChunk, ingest_document
 from app.retrieval.base import RetrievedChunk, Retriever
 from app.retrieval.reranker import Reranker
@@ -358,7 +358,12 @@ class DemoService:
             if filename in self._uploaded:
                 self._uploaded.remove(filename)
 
-    def add_document(self, path: Path, pages: list[PageContent] | None = None) -> UploadResult:
+    def add_document(
+        self,
+        path: Path,
+        pages: list[PageContent] | None = None,
+        progress: Progress | None = None,
+    ) -> UploadResult:
         """Parse, chunk and embed one file and make it searchable.
 
         In memory only: the upload is gone when the process restarts, and it
@@ -372,7 +377,11 @@ class DemoService:
             raise UploadError(f"{path.name} is already in the corpus")
 
         if pages is None:
-            pages = parse_document(path, ocr=True, tables=True)
+            pages = (
+                parse_document(path, ocr=True, tables=True)
+                if progress is None
+                else parse_document(path, ocr=True, tables=True, progress=progress)
+            )
         start = max((c.vector_id for c in self._corpus.chunks), default=-1) + 1
         result = ingest_document(
             path,
@@ -381,10 +390,13 @@ class DemoService:
             chunk_overlap=self._corpus.chunk_overlap,
             start_vector_id=start,
             pages=pages,
+            progress=progress,
         )
         if not result.chunks:
             raise UploadError(f"no text could be extracted from {path.name}")
         if self._reranker is None:
+            if progress is not None:
+                progress("finishing", 0, 1)
             # Load the cross-encoder now (~10 s, once) so the first question with
             # the reranker does not count model loading as retrieval time.
             self._reranker = Reranker()

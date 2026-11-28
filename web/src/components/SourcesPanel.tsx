@@ -1,13 +1,14 @@
 "use client";
 
-import { Check, FileText, Loader2, Plus, X } from "lucide-react";
+import { Check, FileText, Plus, X } from "lucide-react";
 
+import UploadProgress, { type Upload } from "@/components/UploadProgress";
 import type { Source } from "@/lib/api";
 
 interface Props {
   sources: Source[];
   selected: Set<string>;
-  uploading: string | null;
+  upload: Upload | null;
   uploadError: string | null;
   onToggle: (filename: string) => void;
   onToggleAll: () => void;
@@ -16,21 +17,24 @@ interface Props {
 }
 
 export default function SourcesPanel(props: Props) {
-  const { sources, selected, uploading, uploadError } = props;
+  const { sources, selected, upload, uploadError } = props;
   const allSelected = sources.length > 0 && sources.every((s) => selected.has(s.filename));
 
   return (
     <div className="space-y-4">
-      <button
-        type="button"
-        onClick={props.onPick}
-        disabled={uploading !== null}
-        className="flex w-full items-center justify-center gap-2 rounded-xl border border-line py-2.5 text-sm font-medium hover:bg-surface disabled:opacity-60"
-      >
-        {uploading ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}
-        {uploading ? `Adding ${uploading}` : "Add source"}
-      </button>
-      {uploadError && <p className="text-xs text-bad">{uploadError}</p>}
+      {upload ? (
+        <UploadProgress upload={upload} />
+      ) : (
+        <button
+          type="button"
+          onClick={props.onPick}
+          className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-faint/60 py-2.5 text-sm font-medium transition-colors hover:border-faint hover:bg-surface"
+        >
+          <Plus size={15} />
+          Add source
+        </button>
+      )}
+      {uploadError && <p className="text-xs text-muted">{uploadError}</p>}
 
       {sources.length > 0 && (
         <div>
@@ -59,8 +63,8 @@ export default function SourcesPanel(props: Props) {
                     <div className="text-xs text-faint">
                       {s.chunks} passages
                       {s.ocr_pages > 0 && " · read by OCR"}
-                      {s.guide_status === "pending" && " · reading…"}
-                      {s.guide_status === "failed" && " · no guide"}
+                      {s.guide_status === "pending" && " · writing summary…"}
+                      {s.guide_status === "failed" && " · no summary"}
                     </div>
                   </button>
                   <button

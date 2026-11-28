@@ -98,7 +98,8 @@ passages in 0.8 s. A single question is an illustration, not a measurement.
 | Table-aware parsing for uploads: ruled PDF tables and Word tables become labelled rows | Done | `app/ingestion/parsers.py` `table_rows` |
 | OCR for scanned PDF pages and photos (OpenCV clean-up then Tesseract); uploads only | Done | `app/ingestion/ocr.py` |
 | OCR clean-up ablation (CER/WER per step) | Harness done; results TBD (needs phone photos) | `eval/harness/ocr_ablation.py` |
-| Per-source guide: summary + 4 LLM-written case-study questions (+ fixed off-topic one) | Done | `app/generation/guide.py`, `api/notebook.py` |
+| Per-source guide: summary (shown in the Guide panel) + 4 LLM-written case-study questions (returned by the API, not shown in the UI since 2026-11-28) | Done | `app/generation/guide.py`, `api/notebook.py` |
+| Upload progress bar: bytes sent, then real server progress (page N of M, OCR, model loading, passages indexed) | Done | `app/ingestion` `progress` callbacks, `GET /api/uploads/{id}`, `web/src/components/UploadProgress.tsx` |
 | "Write answers" off switch: retrieval only, no API quota | Done | `DemoService.ask(generate=False)` |
 | Retrieval benchmark (Recall@k, MRR, nDCG, per type) and six-arm ablation; shown in the Guide panel | Done | `eval/harness/`, `GET /api/meta` |
 | Chunk size / overlap sweep | Done | `eval/harness/sweep.py` |
@@ -183,7 +184,7 @@ client implements `StructuredClient.generate(prompt) -> ModelAnswer`.
 │   ├── src/app/               # layout.tsx (fonts), globals.css (colour tokens), page.tsx
 │   ├── src/lib/api.ts         # typed fetch client; types mirror api/schemas.py
 │   ├── src/lib/useTypewriter.ts # typed-out replies (presentational)
-│   ├── src/components/        # Notebook, SourcesPanel, ChatTurn, Steps, CompareTable, Evidence, GuidePanel
+│   ├── src/components/        # Notebook, SourcesPanel, UploadProgress, ChatTurn, Steps, CompareTable, Evidence, GuidePanel
 │   └── README.md              # per-file table for the frontend
 ├── eval/
 │   ├── golden_set/            # questions.jsonl (60 verified), adversarial.jsonl (40), README.md
@@ -208,13 +209,13 @@ client implements `StructuredClient.generate(prompt) -> ModelAnswer`.
 | Layer | Responsibility | Key types / functions |
 |---|---|---|
 | `app/core` | Configuration and the benchmark corpus list | `Settings`, `settings`, `CORPUS` |
-| `app/ingestion` | Turn files into embedded chunks; tables as labelled rows; OCR | `parse_document(path, ocr=False, tables=False)`, `table_rows`, `chunk_pages`, `Embedder`, `ingest_document(..., pages=None)` |
+| `app/ingestion` | Turn files into embedded chunks; tables as labelled rows; OCR; upload progress callbacks | `parse_document(path, ocr=False, tables=False, progress=...)`, `Progress`, `table_rows`, `chunk_pages`, `Embedder.loaded`, `ingest_document(..., pages=None, progress=None)` |
 | `app/retrieval` | Rank passages for a question | `SparseRetriever`, `DenseRetriever`, `HybridRetriever`, `RerankingRetriever`, `Reranker` |
 | `app/generation` | Query planning, cited answers from the configured LLM, citation checks, per-upload guides | `QueryPlan`, `build_plan_prompt`, `planner_client`, `generate_answer(..., history)`, `assemble`, `Answer`, `ModelAnswer`, `Exchange`, `GroqClient`, `GeminiClient`, `GenerationUnavailableError`, `SourceGuide` |
 | `eval/harness` | Measure retrieval, sweep chunking, calibrate the (eval-only) gate, OCR ablation; `EvalCorpus` also holds the notebook's chunks | `load_corpus`, `EvalCorpus.empty/subset/build_retriever(strategy, embedder=...)`, `run`, `sweep` |
 | `ui/service.py` | The three strategies; retrievers per (strategy, selected sources); plan → retrieve (every search, merged) → answer → whole-document fallback; step timings; rate-limit waits outside the timings | `STRATEGIES`, `DemoService.ask(question, strategy, generate, sources, history) -> DemoResult`, `_plan` (cached), `_retrieve`, `document_passages`, `Fallback`, `add_document`, `remove_document` |
 | `api/notebook.py` | Sources in upload order, guides written on a background thread, case studies per source | `NotebookService`, `SourceInfo.case_studies`, `OFF_TOPIC_QUESTION` |
-| `api/main.py` | HTTP wrapper; validates strategy, file type and size (20 MB) | `create_app(notebook=None)`, `app` |
+| `api/main.py` | HTTP wrapper; validates strategy, file type and size (20 MB); tracks upload progress | `create_app(notebook=None)`, `app`, `UploadTracker`, `UploadProgressOut` |
 | `api/schemas.py` | Turn results into JSON the frontend only has to draw | `QueryRequest`, `QueryResponse`, `FallbackOut`, `MetaResponse`, `to_response`, `load_benchmark` |
 | `web/` | Draw the notebook. No retrieval or answer logic | `Notebook`, `ChatTurn`, `Steps`, `CompareTable`, `GuidePanel` (see `web/README.md`) |
 
@@ -223,8 +224,13 @@ client implements `StructuredClient.generate(prompt) -> ModelAnswer`.
 **Notebook** (`make api` + `make web`):
 
 1. The API starts with an empty notebook: `NotebookService(DemoService(EvalCorpus.empty()))`.
-2. **Add source:** `POST /api/sources` (multipart `file`): parsed once with OCR and table
-   detection on (`parse_document(path, ocr=True, tables=True)`), chunked (600/90) and embedded.
+2. **Add source:** `POST /api/sources?upload_id=…` (multipart `file`): parsed once with OCR and
+   table detection on (`parse_document(path, ocr=True, tables=True)`), chunked (600/90) and
+   embedded in batches of 32. Every step calls `progress(stage, done, total)` (`reading` per page,
+   `ocr` per scanned page, `loading_models` on a cold embedder, `indexing` per batch, `finishing`
+   while the reranker loads); the API keeps the latest value per `upload_id` in an
+   `UploadTracker`, and the browser polls `GET /api/uploads/{upload_id}` every 350 ms while the
+   POST is open. The bar is 10% bytes sent (XHR upload events), 45% reading, 45% indexing.
    The first upload also loads the cross-encoder (~10 s once), so the first reranked question does
    not count model loading as retrieval time. The response returns with `guide_status: "pending"`.
 3. **Guide:** on a background thread, the LLM reads the start of the document (16k characters on
@@ -302,7 +308,8 @@ API restarts.
 | `/api/health` | GET | liveness, source and chunk counts |
 | `/api/meta` | GET | model name, strategies (`key, label, family, family_label, blurb`), default strategy, max upload size, fallback budget, benchmark rows (Recall@5, MRR@10 per strategy) |
 | `/api/sources` | GET | sources in upload order with guide status, summary, case studies |
-| `/api/sources` | POST | multipart `file` (.pdf/.docx/.txt/.md/.png/.jpg/.jpeg, ≤20 MB) → `SourceOut` |
+| `/api/sources` | POST | multipart `file` (.pdf/.docx/.txt/.md/.png/.jpg/.jpeg, ≤20 MB), optional `?upload_id=` to track progress → `SourceOut` |
+| `/api/uploads/{upload_id}` | GET | progress of an upload in flight: `{stage, done, total}`; 404 when unknown or finished |
 | `/api/sources/{filename}` | DELETE | remove a source (204; 404 if unknown) |
 | `/api/query` | POST | `{question, strategy="hybrid+rerank", generate=true, sources=[...], history=[{question, answer}]}` → `QueryResponse` (status, answered_from, claims, sources, missing, standalone_question, search_queries, step timings incl. plan_seconds and strategy_seconds, fallback, passages, waited_seconds); 422 for an unknown strategy, no selected source, or more than 20 history turns |
 

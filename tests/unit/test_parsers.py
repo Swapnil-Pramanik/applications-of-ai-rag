@@ -202,3 +202,23 @@ def test_docx_tables_are_kept_in_order(tmp_path: Path) -> None:
         "Component: Project; Weightage: 30%",
         "End of scheme",
     ]
+
+
+# --- upload progress --------------------------------------------------------
+
+
+def test_pdf_parsing_reports_each_page_read(tmp_path: Path) -> None:
+    path = tmp_path / "three.pdf"
+    doc = pymupdf.open()
+    for n in range(3):
+        doc.new_page().insert_text((72, 72), f"Page {n} has enough text to not be a scan.")
+    doc.save(str(path))
+    events: list[tuple[str, int, int]] = []
+    parse_document(path, progress=lambda *e: events.append(e))
+    assert events == [("reading", 1, 3), ("reading", 2, 3), ("reading", 3, 3)]
+
+
+def test_non_pdf_parsing_reports_start_and_end() -> None:
+    events: list[tuple[str, int, int]] = []
+    parse_document(FIXTURES / "sample.txt", progress=lambda *e: events.append(e))
+    assert events == [("reading", 0, 1), ("reading", 1, 1)]

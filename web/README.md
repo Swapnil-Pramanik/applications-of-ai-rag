@@ -5,7 +5,7 @@ remove), a **chat** that answers only from the ticked sources using the chosen r
 (uninformed keyword search, informed semantic search, or informed + reranked hybrid), and a
 right-hand panel with the strategy picker, settings, summaries, how it works and the benchmark
 table. It only draws: every decision (retrieval, answer, whole-document fallback, footnote numbers,
-timings, case studies) comes from the FastAPI layer in `../api/`.
+timings, upload progress) comes from the FastAPI layer in `../api/`.
 
 ```bash
 make api          # terminal 1, from the repo root: API on http://localhost:8000
@@ -22,9 +22,10 @@ a slow Gemini call (up to ~45 s on the free tier) cannot hit a proxy timeout.
 | `src/app/globals.css` | black-and-white tokens (light + dark), Tailwind v4 theme, `fade-up`, `caret` (typing cursor) and `shimmer` (thinking) |
 | `src/app/page.tsx` | renders `Notebook` |
 | `src/lib/useTypewriter.ts` | reveals an answer character by character (~2.5 s max; instant with reduced motion). Presentational only: the API returns the full answer |
-| `src/lib/api.ts` | typed client: `getMeta`, `getSources`, `addSource`, `removeSource`, `ask`; types mirror `api/schemas.py` |
-| `src/components/Notebook.tsx` | page state (strategy, Compare, write answers); sends the last 3 answered turns as `history`; Compare asks the question with each of the three strategies, one after another; Sources and Guide side columns (open on desktop at first load, collapsible; slide-over on phones); empty, welcome (case-study cards) and chat views; ChatGPT-style composer (Enter sends, Shift+Enter new line, auto-grow) with case-study chips; drop-anywhere upload; follows the conversation while it types |
-| `src/components/SourcesPanel.tsx` | add, include / exclude, select all, remove, guide status |
+| `src/lib/api.ts` | typed client: `getMeta`, `getSources`, `addSource` (XHR for byte progress + polls `/api/uploads/{id}`), `removeSource`, `ask`; types mirror `api/schemas.py` |
+| `src/components/Notebook.tsx` | page state (strategy, Compare, write answers); sends the last 3 answered turns as `history`; Compare asks the question with each of the three strategies, one after another; Sources and Guide side columns (open on desktop at first load, collapsible; slide-over on phones); empty (drop zone or upload progress), welcome ("What would you like to know?", no suggested questions) and chat views; ChatGPT-style composer (Enter sends, Shift+Enter new line, auto-grow); drop-anywhere upload; follows the conversation while it types |
+| `src/components/UploadProgress.tsx` | a file being added: name, size, progress bar and what is happening ("Uploading 40%", "Reading page 12 of 40", "Indexing passages 96 of 310", "Loading the AI models (first upload only)"); `describe(upload)` maps stages to the bar |
+| `src/components/SourcesPanel.tsx` | add (shows the upload progress card while a file is being added), include / exclude, select all, remove, summary status |
 | `src/components/ChatTurn.tsx` | one exchange (`Understood` shows the rewritten question and the searches run when they differ from what was typed): user bubble (right), assistant reply (left) with a thinking shimmer, typed text, superscript citations (click → quote inline); "Your document doesn't say this" when not found; a note when the answer came from the whole-document read; then the step timings, the comparison table (Compare mode), expected behaviour and the collapsible retrieved passages |
 | `src/components/Steps.tsx` | one line: strategy, category, understand / retrieve / answer / whole-document times, total, and any rate-limit wait (not counted) |
 | `src/components/CompareTable.tsx` | Compare mode: the three strategies on the same question, with retrieve / answer / whole-doc / total seconds and the result; fastest marked |

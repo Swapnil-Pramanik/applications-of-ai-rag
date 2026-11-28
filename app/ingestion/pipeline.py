@@ -26,7 +26,10 @@ from app.core.config import settings
 from app.ingestion.chunker import chunk_pages
 from app.ingestion.embedder import Embedder, Vector, get_embedder
 from app.ingestion.index_builder import build_index
-from app.ingestion.parsers import PageContent, parse_document
+from app.ingestion.parsers import PageContent, Progress, parse_document
+
+# Passages embedded per progress update during an upload.
+EMBED_PROGRESS_BATCH = 32
 
 
 @dataclass(frozen=True)
@@ -59,6 +62,7 @@ def ingest_document(
     chunk_overlap: int = settings.chunk_overlap,
     start_vector_id: int = 0,
     pages: list[PageContent] | None = None,
+    progress: Progress | None = None,
 ) -> IngestionResult:
     """Parse, chunk and embed one file. Does not touch FAISS or Postgres.
 
@@ -70,7 +74,19 @@ def ingest_document(
     if pages is None:
         pages = parse_document(path)
     chunks = chunk_pages(pages, chunk_size=chunk_size, chunk_overlap=chunk_overlap)
-    vectors = embedder.embed_documents([chunk.text for chunk in chunks])
+    texts = [chunk.text for chunk in chunks]
+    if progress is None:
+        vectors = embedder.embed_documents(texts)
+    else:
+        # In batches, so an upload can show "indexing passages 96 of 310".
+        if not embedder.loaded:
+            progress("loading_models", 0, 1)
+        batches: list[Vector] = []
+        for start in range(0, len(texts), EMBED_PROGRESS_BATCH):
+            progress("indexing", start, len(texts))
+            batches.append(embedder.embed_documents(texts[start : start + EMBED_PROGRESS_BATCH]))
+        progress("indexing", len(texts), len(texts))
+        vectors = np.vstack(batches) if batches else embedder.embed_documents([])
 
     return IngestionResult(
         chunks=[

@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import CompareTable from "@/components/CompareTable";
 import Evidence from "@/components/Evidence";
 import Steps from "@/components/Steps";
-import type { CaseStudy, QueryResponse } from "@/lib/api";
+import type { QueryResponse } from "@/lib/api";
 import { useTypewriter } from "@/lib/useTypewriter";
 
 export interface Turn {
@@ -17,7 +17,6 @@ export interface Turn {
   generate: boolean;
   compare: boolean;
   sourceCount: number;
-  caseStudy?: CaseStudy;
   result?: QueryResponse;
   // Compare mode: every strategy, each with its own answer.
   comparison?: QueryResponse[];
@@ -134,11 +133,6 @@ export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animat
   return (
     <div className="space-y-6">
       <div className="flex flex-col items-end">
-        {turn.caseStudy && (
-          <span className="mr-1 mb-1 text-[11px] font-medium tracking-wider text-faint uppercase">
-            Case study · {turn.caseStudy.label}
-          </span>
-        )}
         <div className="max-w-[85%] rounded-3xl bg-surface px-4 py-2.5 leading-relaxed whitespace-pre-wrap">{turn.question}</div>
       </div>
 
@@ -225,7 +219,6 @@ export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animat
                 <ChevronRight size={14} className={`transition-transform ${showEvidence ? "rotate-90" : ""}`} />
                 Retrieved passages
               </button>
-              {turn.caseStudy && <p className="text-xs text-faint">Expected · {turn.caseStudy.expect}</p>}
               {showEvidence && (
                 <div className="fade-up pt-1">
                   <Evidence result={turn.result} />

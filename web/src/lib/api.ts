@@ -124,10 +124,71 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 export const getMeta = () => call<Meta>("/api/meta");
 export const getSources = () => call<Source[]>("/api/sources");
 
-export function addSource(file: File) {
+export interface UploadProgress {
+  stage: "receiving" | "reading" | "ocr" | "loading_models" | "indexing" | "finishing";
+  done: number;
+  total: number;
+}
+
+/**
+ * Upload a file and report progress. `onBytes(fraction)` follows the bytes going up
+ * (XHR, since fetch cannot report upload progress); `onServer(progress)` follows the
+ * slow part on the server (reading pages, indexing passages), polled while the
+ * request is open.
+ */
+export function addSource(
+  file: File,
+  onBytes: (fraction: number) => void = () => undefined,
+  onServer: (progress: UploadProgress) => void = () => undefined,
+): Promise<Source> {
+  const uploadId = Math.random().toString(36).slice(2) + Date.now().toString(36);
   const form = new FormData();
   form.append("file", file);
-  return call<Source>("/api/sources", { method: "POST", body: form });
+
+  let polling = true;
+  const poll = async () => {
+    while (polling) {
+      await new Promise((r) => setTimeout(r, 350));
+      if (!polling) break;
+      try {
+        const response = await fetch(`${API_URL}/api/uploads/${uploadId}`);
+        if (response.ok) onServer((await response.json()) as UploadProgress);
+      } catch {
+        // A missed poll only delays the bar; the upload itself reports errors.
+      }
+    }
+  };
+
+  return new Promise<Source>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${API_URL}/api/sources?upload_id=${uploadId}`);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onBytes(e.loaded / e.total);
+    };
+    xhr.upload.onload = () => {
+      onBytes(1);
+      void poll();
+    };
+    xhr.onload = () => {
+      polling = false;
+      let body: unknown = null;
+      try {
+        body = JSON.parse(xhr.responseText);
+      } catch {
+        // fall through to the status-based message
+      }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(body as Source);
+      else {
+        const detail = (body as { detail?: unknown } | null)?.detail;
+        reject(new Error(typeof detail === "string" ? detail : `Upload failed (${xhr.status})`));
+      }
+    };
+    xhr.onerror = () => {
+      polling = false;
+      reject(new Error(`Cannot reach the API at ${API_URL}. Is \`make api\` running?`));
+    };
+    xhr.send(form);
+  });
 }
 
 export const removeSource = (filename: string) =>

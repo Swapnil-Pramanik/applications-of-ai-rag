@@ -6,13 +6,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import ChatTurn, { type Turn } from "@/components/ChatTurn";
 import GuidePanel from "@/components/GuidePanel";
 import SourcesPanel from "@/components/SourcesPanel";
+import UploadProgress, { type Upload as UploadState } from "@/components/UploadProgress";
 import {
   addSource,
   ask,
   getMeta,
   getSources,
   removeSource,
-  type CaseStudy,
   type Exchange,
   type Meta,
   type Source,
@@ -78,7 +78,7 @@ export default function Notebook() {
   const [sources, setSources] = useState<Source[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [uploading, setUploading] = useState<string | null>(null);
+  const [upload, setUpload] = useState<UploadState | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [strategy, setStrategy] = useState("hybrid+rerank");
   const [generate, setGenerate] = useState(true);
@@ -123,8 +123,6 @@ export default function Notebook() {
 
   const busy = turns.some((t) => !t.result && !t.error);
   const selectedSources = sources.filter((s) => selected.has(s.filename));
-  // Case studies come from the most recently added selected source.
-  const focus = [...selectedSources].reverse().find((s) => s.guide_status !== "failed") ?? selectedSources.at(-1);
   const canAsk = selectedSources.length > 0 && !busy;
 
   // From the "not toggled yet" state, flip whatever the screen size currently shows.
@@ -132,16 +130,21 @@ export default function Notebook() {
     set(open === null ? !window.matchMedia(DESKTOP).matches : !open);
 
   async function onAdd(file: File) {
-    setUploading(file.name);
+    if (upload) return;
+    setUpload({ filename: file.name, size: file.size, bytes: 0, server: null });
     setUploadError(null);
     try {
-      const added = await addSource(file);
+      const added = await addSource(
+        file,
+        (bytes) => setUpload((u) => (u ? { ...u, bytes } : u)),
+        (server) => setUpload((u) => (u ? { ...u, server } : u)),
+      );
       setSources((prev) => [...prev, added]);
       setSelected((prev) => new Set(prev).add(added.filename));
     } catch (e) {
       setUploadError((e as Error).message);
     } finally {
-      setUploading(null);
+      setUpload(null);
     }
   }
 
@@ -168,7 +171,7 @@ export default function Notebook() {
     });
   }
 
-  async function run(text: string, caseStudy?: CaseStudy) {
+  async function run(text: string) {
     const q = text.trim();
     if (!q || !canAsk) return;
     const id = nextId.current++;
@@ -189,7 +192,7 @@ export default function Notebook() {
     if (textarea.current) textarea.current.style.height = "";
     setTurns((prev) => [
       ...prev,
-      { id, question: q, strategy, strategyLabel, generate, compare, sourceCount: names.length, caseStudy },
+      { id, question: q, strategy, strategyLabel, generate, compare, sourceCount: names.length },
     ]);
     requestAnimationFrame(() => {
       if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
@@ -247,7 +250,7 @@ export default function Notebook() {
         <SourcesPanel
           sources={sources}
           selected={selected}
-          uploading={uploading}
+          upload={upload}
           uploadError={uploadError}
           onToggle={toggleSource}
           onToggleAll={() =>
@@ -309,19 +312,32 @@ export default function Notebook() {
                   Add files and ask. Pick an uninformed, informed or reranked retrieval strategy and compare how fast
                   each one gets to the answer. Every answer comes from your files, with citations.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => fileInput.current?.click()}
-                  disabled={uploading !== null}
-                  className={`mx-auto mt-10 flex w-full max-w-md flex-col items-center gap-2 rounded-3xl border border-dashed px-6 py-12 transition-colors disabled:opacity-60 ${
-                    dragging ? "border-ink bg-surface" : "border-faint/60 hover:bg-surface"
-                  }`}
-                >
-                  <Upload size={20} className={uploading ? "animate-pulse" : "text-muted"} />
-                  <span className="font-medium">{uploading ? `Adding ${uploading}…` : "Add a source"}</span>
-                  <span className="text-xs text-faint">PDF, DOCX, TXT, MD or a photo of a page · or drop it anywhere</span>
-                </button>
-                {uploadError && <p className="mt-3 text-sm">{uploadError}</p>}
+                <div className="mx-auto mt-10 w-full max-w-md">
+                  {upload ? (
+                    <UploadProgress upload={upload} />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => fileInput.current?.click()}
+                      className={`flex w-full flex-col items-center gap-3 rounded-3xl border border-dashed px-6 py-12 transition-colors ${
+                        dragging ? "border-ink bg-surface" : "border-faint/60 hover:border-faint hover:bg-surface"
+                      }`}
+                    >
+                      <span className="grid h-11 w-11 place-items-center rounded-full bg-surface">
+                        <Upload size={19} className={dragging ? "text-ink" : "text-muted"} />
+                      </span>
+                      <span className="font-medium">{dragging ? "Drop to add it" : "Choose a file or drag it here"}</span>
+                      <span className="text-xs text-faint">
+                        PDF, Word, TXT, Markdown or a photo of a page · up to {meta?.max_upload_mb ?? 20} MB
+                      </span>
+                    </button>
+                  )}
+                  {uploadError && (
+                    <p className="mt-3 rounded-xl border border-line px-3 py-2 text-left text-sm text-muted">
+                      <span className="font-medium text-ink">Couldn&apos;t add the file.</span> {uploadError}
+                    </p>
+                  )}
+                </div>
               </div>
             ) : turns.length === 0 ? (
               <div className="fade-up pt-10 sm:pt-16">
@@ -331,27 +347,8 @@ export default function Notebook() {
                 <p className="mt-2 text-center text-sm text-faint">
                   {selectedSources.length === 0
                     ? "Tick a file in Sources"
-                    : `Answering from ${selectedSources.map((s) => s.filename).join(", ")}`}
+                    : `Ask anything about ${selectedSources.map((s) => s.filename).join(", ")}`}
                 </p>
-                {focus?.guide_status === "pending" && (
-                  <p className="shimmer mt-10 text-center text-sm">Reading the document to suggest questions…</p>
-                )}
-                {focus && focus.guide_status !== "pending" && (
-                  <div className="mt-10 grid gap-2 sm:grid-cols-2">
-                    {focus.case_studies.map((c) => (
-                      <button
-                        key={c.kind}
-                        type="button"
-                        disabled={!canAsk}
-                        onClick={() => run(c.question, c)}
-                        className="rounded-2xl border border-line px-4 py-3 text-left transition-colors hover:bg-surface disabled:opacity-40"
-                      >
-                        <span className="block text-[11px] font-medium tracking-wider text-faint uppercase">{c.label}</span>
-                        <span className="mt-1 block text-sm leading-snug">{c.question}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
               </div>
             ) : (
               <div className="space-y-10">
@@ -367,22 +364,6 @@ export default function Notebook() {
           {/* Soft fade so the conversation scrolls away under the composer instead of being cut. */}
           <div aria-hidden className="pointer-events-none absolute inset-x-0 -top-8 h-8 bg-gradient-to-t from-bg to-transparent" />
           <div className="mx-auto max-w-3xl">
-            {turns.length > 0 && focus && (
-              <div className="mb-2 flex flex-wrap gap-1.5">
-                {focus.case_studies.map((c) => (
-                  <button
-                    key={c.kind}
-                    type="button"
-                    disabled={!canAsk}
-                    title={`${c.question}\nExpected: ${c.expect}`}
-                    onClick={() => run(c.question, c)}
-                    className="rounded-full border border-line px-3 py-1 text-xs text-muted transition-colors hover:border-faint hover:text-ink disabled:opacity-40"
-                  >
-                    {c.label}
-                  </button>
-                ))}
-              </div>
-            )}
             <form
               onSubmit={(e) => {
                 e.preventDefault();

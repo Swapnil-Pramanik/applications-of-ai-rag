@@ -23,6 +23,7 @@ written the same way.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,14 @@ from docx.table import Table
 from docx.text.paragraph import Paragraph
 
 from app.ingestion import ocr as ocr_engine
+
+# Upload progress: called as progress(stage, done, total). Stages used here:
+# "reading" (text layer, per page) and "ocr" (scanned pages, per page).
+Progress = Callable[[str, int, int], None]
+
+
+def _no_progress(stage: str, done: int, total: int) -> None:
+    return None
 
 
 @dataclass(frozen=True)
@@ -113,19 +122,27 @@ def _page_text_with_tables(page: Any) -> str:
     return "\n".join(text for _, _, text in sorted(items) if text)
 
 
-def parse_pdf(path: Path, *, ocr: bool = False, tables: bool = False) -> list[PageContent]:
+def parse_pdf(
+    path: Path, *, ocr: bool = False, tables: bool = False, progress: Progress = _no_progress
+) -> list[PageContent]:
     pages = []
     with pymupdf.open(path) as doc:  # type: ignore[no-untyped-call]  # pymupdf untyped
-        texts = [_page_text_with_tables(page) if tables else page.get_text() for page in doc]
+        texts = []
+        for number, page in enumerate(doc, start=1):
+            texts.append(_page_text_with_tables(page) if tables else page.get_text())
+            progress("reading", number, len(doc))
         scanned = [i for i, text in enumerate(texts) if len(text.strip()) < OCR_MIN_TEXT_CHARS]
         if ocr and len(scanned) > MAX_OCR_PAGES:
             raise OcrPageLimitError(
                 f"{len(scanned)} pages have no text layer and need OCR; the limit is "
                 f"{MAX_OCR_PAGES}. Split the scan or upload a PDF with selectable text."
             )
+        read_by_ocr = 0
         for i, text in enumerate(texts):
             if ocr and i in scanned:
+                progress("ocr", read_by_ocr, len(scanned))
                 text = ocr_engine.read_text(_render_page(doc[i]))
+                read_by_ocr += 1
                 pages.append(PageContent(page_number=i + 1, text=text, ocr=True))
             else:
                 pages.append(PageContent(page_number=i + 1, text=text))
@@ -167,13 +184,18 @@ _PARSERS = {
 }
 
 
-def parse_document(path: Path, *, ocr: bool = False, tables: bool = False) -> list[PageContent]:
+def parse_document(
+    path: Path, *, ocr: bool = False, tables: bool = False, progress: Progress = _no_progress
+) -> list[PageContent]:
     suffix = path.suffix.lower()
     if suffix == ".pdf":
-        return parse_pdf(path, ocr=ocr, tables=tables)
+        return parse_pdf(path, ocr=ocr, tables=tables, progress=progress)
     parser = _PARSERS.get(suffix)
     if parser is None:
         raise UnsupportedFormatError(
             f"no parser for {suffix!r} (supported: {sorted([*_PARSERS, '.pdf'])})"
         )
-    return parser(path)
+    progress("ocr" if parser is parse_image else "reading", 0, 1)
+    pages = parser(path)
+    progress("reading", 1, 1)
+    return pages

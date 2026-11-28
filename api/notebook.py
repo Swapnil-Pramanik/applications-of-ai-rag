@@ -17,7 +17,7 @@ from app.generation.gemini import GenerationUnavailableError
 from app.generation.guide import GuideClient, SourceGuide
 from app.generation.llm import guide_client
 from app.generation.schema import Exchange
-from app.ingestion.parsers import parse_document
+from app.ingestion.parsers import Progress, parse_document
 from ui.service import DemoResult, DemoService, UploadResult
 
 GuideStatus = Literal["pending", "ready", "failed"]
@@ -116,11 +116,18 @@ class NotebookService:
             for name in self._demo.uploaded
         ]
 
-    def add_source(self, path: Path) -> UploadResult:
-        """Index the file now; write its guide in the background."""
+    def add_source(self, path: Path, progress: Progress | None = None) -> UploadResult:
+        """Index the file now; write its guide in the background.
+
+        `progress(stage, done, total)` is called as pages are read and passages
+        indexed, so the API can show an upload progress bar.
+        """
         # Parse once (OCR is the slow part) and reuse the pages for the guide.
-        pages = parse_document(path, ocr=True, tables=True)
-        result = self._demo.add_document(path, pages=pages)
+        if progress is None:
+            pages = parse_document(path, ocr=True, tables=True)
+        else:
+            pages = parse_document(path, ocr=True, tables=True, progress=progress)
+        result = self._demo.add_document(path, pages=pages, progress=progress)
         self._ocr_pages[result.filename] = result.ocr_pages
         text = "\n\n".join(page.text for page in pages)
         state = GuideState()
