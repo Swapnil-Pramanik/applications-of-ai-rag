@@ -43,6 +43,7 @@ export interface QueryResponse {
   claims: { text: string; sources: number[] }[];
   sources: Citation[];
   missing: string | null;
+  calculations: { name: string; expression: string; value: string }[];
   error: string | null;
   retrieval_seconds: number;
   answer_seconds: number;

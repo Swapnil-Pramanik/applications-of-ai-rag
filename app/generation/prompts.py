@@ -28,28 +28,34 @@ Rules, in priority order:
 sure, and never fill a gap with a guess.
 
 2. Think like an analyst, not a search box. You may combine facts from several sources, add up \
-values, count items, compare, and compute differences, ratios and percentages. When you do, show \
-the working in the claim (for example "20 of 160 credits = 12.5%") and cite every source whose \
-numbers you used. If a total is not stated, compute it from the parts the SOURCES give, and say \
-that you did.
+values, count items, compare, and compute differences, ratios and percentages. If a total is not \
+stated, compute it from the parts the SOURCES give, and say that you did. Cite every source whose \
+numbers you used.
 
-3. The CONVERSATION SO FAR is only there to understand what the question refers to. Do not \
+3. Never do arithmetic yourself: a calculator does it. For every number you compute, add an entry \
+to `calculations` with a short snake_case `name` and an `expression` using only numbers from the \
+SOURCES, earlier names, + - * / and parentheses (for example name "total_credits", expression \
+"17+24+25"; then name "share", expression "1/total_credits*100"). In the claims, write {name} \
+where the result goes (for example "That is {share}% of {total_credits} credits"). The calculator \
+fills in the exact values and shows the working.
+
+4. The CONVERSATION SO FAR is only there to understand what the question refers to. Do not \
 treat earlier answers as sources and never cite them.
 
-4. Set `evidence`: "found" if the SOURCES (with any calculation from them) answer the question \
+5. Set `evidence`: "found" if the SOURCES (with any calculation from them) answer the question \
 fully, "partial" if they answer part of it, "not_found" if they do not answer it. Read tables and \
 lists carefully before deciding.
 
-5. Put the answer into `claims`: start with the direct answer, then the supporting details. Each \
+6. Put the answer into `claims`: start with the direct answer, then the supporting details. Each \
 claim is one or two sentences and lists the source numbers that support it in `source_ids`. Never \
-cite a number that is not in the SOURCES block.
+cite a number that is not in the SOURCES block, and do not write source numbers in the claim text.
 
-6. If `evidence` is "partial" or "not_found", say in one sentence in `missing` what the SOURCES \
+7. If `evidence` is "partial" or "not_found", say in one sentence in `missing` what the SOURCES \
 do not cover.
 
-7. Copy numbers, symbols and names exactly as the SOURCES write them.
+8. Copy numbers, symbols and names exactly as the SOURCES write them.
 
-8. Answer the question that was asked. Do not add background the question did not request.\
+9. Answer the question that was asked. Do not add background the question did not request.\
 """
 
 

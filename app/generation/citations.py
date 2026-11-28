@@ -22,12 +22,16 @@ from __future__ import annotations
 import re
 
 from app.core.config import settings
+from app.generation.calculator import fill_in, run_all
 from app.generation.schema import Answer, Citation, Claim, ModelAnswer
 from app.retrieval.base import RetrievedChunk
 
 # gpt-oss sometimes writes its own internal citation markers into the text,
-# e.g. "...= 20【4†L5-L6】." Our citations come from `source_ids`, so drop them.
-_MODEL_MARKERS = re.compile(r"\s*【[^】]*】")
+# e.g. "...= 20【4†L5-L6】.", or "(source 10)". Our citations come from
+# `source_ids`, so drop them.
+_MODEL_MARKERS = re.compile(
+    r"\s*【[^】]*】|\s*\((?:from )?sources? \d+(?:\s*(?:,|and|&)\s*\d+)*\)", re.IGNORECASE
+)
 
 
 def clean_claim_text(text: str) -> str:
@@ -65,6 +69,7 @@ def assemble(
         else require_citation_per_claim
     )
     evidence = model_answer.evidence
+    calculations = run_all([(c.name, c.expression) for c in model_answer.calculations])
     claims: list[Claim] = []
     all_dropped: list[int] = []
     removed = 0
@@ -76,7 +81,7 @@ def assemble(
             continue
         claims.append(
             Claim(
-                text=clean_claim_text(model_claim.text),
+                text=fill_in(clean_claim_text(model_claim.text), calculations),
                 citations=tuple(Citation.from_chunk(chunk) for chunk in resolved),
             )
         )
@@ -92,5 +97,6 @@ def assemble(
         evidence=evidence,
         claims=tuple(claims),
         missing=missing if evidence != "found" else "",
+        calculations=tuple(calculations),
         dropped_source_ids=tuple(all_dropped),
     )

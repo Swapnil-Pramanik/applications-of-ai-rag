@@ -62,6 +62,12 @@ class ClaimOut(BaseModel):
     sources: list[int]
 
 
+class CalculationOut(BaseModel):
+    name: str
+    expression: str
+    value: str  # formatted; "?" when the expression could not be evaluated
+
+
 class FallbackOut(BaseModel):
     first_status: str
     passages_read: int
@@ -83,6 +89,8 @@ class QueryResponse(BaseModel):
     claims: list[ClaimOut]
     sources: list[Source]
     missing: str | None
+    # The calculator's working: each computed number with its expression.
+    calculations: list[CalculationOut]
     error: str | None
     retrieval_seconds: float
     answer_seconds: float
@@ -127,6 +135,10 @@ def to_response(result: DemoResult) -> QueryResponse:
             for n, c in enumerate(answer.citations if answer else (), start=1)
         ],
         missing=(answer.missing or None) if answer else None,
+        calculations=[
+            CalculationOut(name=c.name, expression=c.expression, value=c.shown)
+            for c in (answer.calculations if answer else ())
+        ],
         error=result.error,
         retrieval_seconds=round(result.retrieval_seconds, 3),
         answer_seconds=round(result.answer_seconds, 3),

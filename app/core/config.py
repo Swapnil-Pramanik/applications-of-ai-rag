@@ -109,20 +109,21 @@ class Settings(BaseSettings):
     # Whole-document fallback: when the top passages do not answer the
     # question, the LLM is asked again with the whole selected document (up to
     # this many characters; a longer document is cut to its best-ranked
-    # passages). ~10k chars is ~2.5k tokens, so a first call and a fallback
-    # fit inside Groq's free tier of 8,000 tokens a minute.
-    fallback_max_chars: int = 10_000
+    # passages). 8k chars is ~2.5k tokens (tables tokenise densely). A question
+    # that needs this second pass makes three calls (plan, answer, re-read),
+    # about 8k tokens in all, which is Groq's free-tier limit per minute.
+    fallback_max_chars: int = 8_000
     # On a rate-limit reply, wait as asked and retry, as long as one question's
     # total wait stays within this. The wait is reported separately and never
     # counted as LLM time.
-    rate_limit_max_wait_seconds: float = 45.0
+    rate_limit_max_wait_seconds: float = 90.0
 
     # Query planning: one small LLM call rewrites a follow-up into a complete
     # question and splits it into up to 3 searches (see app/generation/planner.py).
     query_planning: bool = True
     # Each search keeps this many passages; the merged list is capped at
-    # max_passages, so a 3-search question can bring up to 10 passages.
-    max_passages: int = 10
+    # max_passages, so a 3-search question can bring up to 8 passages.
+    max_passages: int = 8
     # How many earlier turns of the conversation the LLM sees.
     history_turns: int = 3
 

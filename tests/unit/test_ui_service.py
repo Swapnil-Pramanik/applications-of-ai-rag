@@ -18,6 +18,7 @@ from app.generation.planner import QueryPlan
 from app.generation.schema import Answer, Citation, Claim, Exchange, ModelAnswer, ModelClaim
 from app.ingestion.embedder import Embedder
 from app.ingestion.pipeline import EmbeddedChunk
+from app.retrieval.base import RetrievedChunk
 from app.retrieval.reranker import Reranker
 from eval.harness.corpus_index import STRATEGIES as EVAL_STRATEGIES
 from eval.harness.corpus_index import EvalCorpus
@@ -474,3 +475,59 @@ def test_rate_limits_beyond_the_budget_are_reported(monkeypatch: pytest.MonkeyPa
     client = StubClient(error=limit)  # fails every time
     result = service(client, rate_limit_max_wait=10.0).ask(QUESTION, "sparse")
     assert result.status == "error" and client.calls == 3  # two waits fit, the third does not
+
+
+def test_a_long_document_sends_the_full_pages_of_the_first_passages_first() -> None:
+    # Page 1: three passages, only one of them retrieved; page 2: one unrelated passage.
+    rows = [
+        ("Semester I total credits 17", 1),
+        ("Semester II total credits 24", 1),
+        ("Semester III total credits 25", 1),
+        ("Library opening hours are 9 to 5", 2),
+    ]
+    chunks = [
+        EmbeddedChunk(vector_id=i, chunk_index=i, page_number=page, text=t, source_filename="b.pdf")
+        for i, (t, page) in enumerate(rows)
+    ]
+    corpus = EvalCorpus(chunks, np.ones((4, settings.embedding_dim), dtype="float32"), 600, 90)
+    page_one = sum(len(t) for t, page in rows if page == 1)
+    svc = DemoService(
+        corpus,
+        client=StubClient(),
+        embedder=ones_embedder(),
+        fallback_max_chars=page_one + 5,  # room for page 1 only
+    )
+    seed = svc.retriever("sparse").retrieve("semester II", 1)
+    assert [c.vector_id for c in seed] == [1]
+
+    passages, total = svc.document_passages("semester II", seed=seed)
+    assert total == 4
+    assert [p.vector_id for p in passages] == [0, 1, 2]  # the whole of page 1, in order
+
+
+def test_pages_with_more_hits_and_their_neighbours_are_read_first() -> None:
+    from ui.service import _pages_to_read
+
+    def hit(page: int) -> RetrievedChunk:
+        return RetrievedChunk(0, "", page, 0, "b.pdf", 0.0)
+
+    # Ranks: page 17 first, but page 6 has three hits and page 8 two.
+    seed = [hit(8), hit(17), hit(146), hit(6), hit(8), hit(6), hit(6), hit(7)]
+    order = [page for _, page in _pages_to_read(seed)]
+    assert order[:2] == [6, 8]
+    assert order[2:5] == [5, 7, 9]  # neighbours of 6 and 8 (7 only once)
+    assert order.index(7) < order.index(17) < order.index(146)
+
+
+def test_the_daily_token_limit_is_explained_as_daily() -> None:
+    from ui.service import explain_outage
+
+    daily = GenerationUnavailableError(
+        "Groq request failed (429): Rate limit reached ... on tokens per day (TPD): Limit 200000",
+        status_code=429,
+        retry_after=404.0,
+    )
+    message = explain_outage(daily)
+    assert "daily" in message and "about 7 min" in message
+    minute = GenerationUnavailableError("tokens per minute", status_code=429, retry_after=5.0)
+    assert "a minute" in explain_outage(minute)

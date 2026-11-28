@@ -23,9 +23,13 @@ export default function Steps({ result }: { result: QueryResponse }) {
   }
   if (fb) {
     parts.push({
-      name: `Read whole document (${fb.passages_read}${fb.truncated ? ` of ${fb.total_passages}` : ""} passages)`,
+      name: fb.truncated
+        ? `Read full pages (${fb.passages_read} of ${fb.total_passages} passages)`
+        : `Read whole document (${fb.passages_read} passages)`,
       time: fb.seconds,
-      title: "The top passages did not answer, so the LLM was asked again with the whole document",
+      title: fb.truncated
+        ? "The top passages did not answer, so the LLM was asked again with the full pages they came from, plus the next-best passages"
+        : "The top passages did not answer, so the LLM was asked again with the whole document",
       strong: true,
     });
   }

@@ -117,7 +117,7 @@ def test_not_found_is_passed_through_with_what_is_missing() -> None:
 
 def test_the_model_has_no_field_for_its_own_knowledge() -> None:
     """Answers come only from the sources: the schema cannot carry anything else."""
-    assert set(ModelAnswer.model_fields) == {"evidence", "claims", "missing"}
+    assert set(ModelAnswer.model_fields) == {"evidence", "claims", "missing", "calculations"}
 
 
 def test_the_prompt_forbids_outside_facts_but_allows_reasoning() -> None:
@@ -195,13 +195,14 @@ def test_citations_are_deduplicated_across_claims_in_first_use_order() -> None:
 
 
 def test_a_long_chunk_is_truncated_in_the_quote_but_not_in_the_record() -> None:
-    long_chunk = chunk(0, "x" * 500)
+    long_chunk = chunk(0, "x" * 1000)
     answer = assemble(
         ModelAnswer(evidence="found", claims=[ModelClaim(text="A.", source_ids=[1])]),
         [long_chunk],
     )
     quote = answer.claims[0].citations[0].quote
-    assert quote.endswith("…") and len(quote) <= 301
+    # A whole passage (600 chars by default) fits; only an unusually long one is cut.
+    assert quote.endswith("…") and len(quote) <= 801
 
 
 # --- end to end through a stub --------------------------------------------
@@ -319,3 +320,18 @@ def test_model_internal_citation_markers_are_stripped_from_claims() -> None:
         CHUNKS,
     )
     assert answer.claims[0].text == "Total is 20."
+
+
+def test_the_calculator_fills_in_computed_numbers_in_claims() -> None:
+    from app.generation.schema import ModelCalculation
+
+    answer = assemble(
+        ModelAnswer(
+            evidence="found",
+            claims=[ModelClaim(text="Total is {total} credits (source 4).", source_ids=[1, 2])],
+            calculations=[ModelCalculation(name="total", expression="17+24+25+25+26+19+12+12")],
+        ),
+        CHUNKS,
+    )
+    assert answer.claims[0].text == "Total is 160 credits."
+    assert [(c.name, c.shown) for c in answer.calculations] == [("total", "160")]

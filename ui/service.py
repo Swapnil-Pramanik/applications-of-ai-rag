@@ -24,8 +24,9 @@ One question goes through up to four steps:
    in outside facts.
 3. **Whole-document fallback.** If the passages do not answer the question
    (`not_found` or `partial`), the LLM is asked again with the whole selected
-   document as its sources (up to `settings.fallback_max_chars`; a longer
-   document is cut to its best-ranked passages). The answer still comes only
+   document as its sources (up to `settings.fallback_max_chars`; for a longer
+   document, the full pages the passages came from, then the best-ranked
+   passages: see `document_passages`). The answer still comes only
    from the document, but it costs a second, larger LLM call, so a strategy
    that retrieves badly is visibly slower. The timings of each step are
    returned so strategies can be compared.
@@ -199,6 +200,18 @@ def paper_title(source_filename: str) -> str:
 
 
 def explain_outage(error: GenerationUnavailableError) -> str:
+    if error.status_code == 429 and "per day" in str(error):
+        minutes = max(1, round(error.retry_after / 60)) if error.retry_after else None
+        wait = (
+            f" It frees up gradually; try again in about {minutes} min."
+            if minutes
+            else " It frees up gradually over the day."
+        )
+        return (
+            "The LLM's free daily token allowance (Groq: 200,000 tokens a day) is used up."
+            + wait
+            + " Showing the retrieved passages only."
+        )
     if error.status_code == 429:
         return (
             "The LLM's free-tier rate limit was hit (about 8,000 tokens a minute). "
@@ -218,6 +231,25 @@ def _as_retrieved(chunk: EmbeddedChunk, score: float = 0.0) -> RetrievedChunk:
         source_filename=chunk.source_filename,
         score=score,
     )
+
+
+def _pages_to_read(seed: Collection[RetrievedChunk]) -> list[tuple[str, int]]:
+    """Pages to send whole, most relevant first.
+
+    Pages holding more of the retrieved passages come first (ties: the better
+    rank first), and the pages either side of the top two follow straight
+    after them, because tables and lists often continue across a page break.
+    A page that only one weak search hit comes last.
+    """
+    hits: dict[tuple[str, int], list[int]] = {}
+    for rank, chunk in enumerate(seed):
+        hits.setdefault((chunk.source_filename, chunk.page_number), []).append(rank)
+    ranked = sorted(hits, key=lambda page: (-len(hits[page]), hits[page][0]))
+    order: list[tuple[str, int]] = ranked[:2]
+    for filename, number in ranked[:2]:
+        order += [(filename, number - 1), (filename, number + 1)]
+    order += ranked[2:]
+    return list(dict.fromkeys(order))
 
 
 class _Timed:
@@ -416,31 +448,51 @@ class DemoService:
         return UploadResult(filename=path.name, chunks=len(result.chunks), ocr_pages=ocr_pages)
 
     def document_passages(
-        self, question: str, sources: Collection[str] | None = None
+        self,
+        question: str,
+        sources: Collection[str] | None = None,
+        seed: Collection[RetrievedChunk] = (),
     ) -> tuple[list[RetrievedChunk], int]:
-        """The whole selection in reading order, cut to the fallback budget.
+        """More of the document for the second pass, in reading order, within the budget.
 
-        Returns (passages, total passages in the selection). When the selection
-        is longer than the budget, passages are kept in order of a hybrid
-        (keyword + semantic) ranking until the budget is spent, then put back
-        into reading order.
+        Returns (passages, total passages in the selection).
+
+        - A selection that fits the budget is sent whole.
+        - Otherwise ("small-to-big"): first the **full pages** the first pass's
+          passages (`seed`) came from, the pages most of them point to first,
+          plus the pages next to the top two (see `_pages_to_read`). Retrieval
+          finds the right page but only a 600-character slice of it; a table
+          or list that fills the page, or runs onto the next (a semester plan,
+          say), needs the rest. Then the remaining room is filled with
+          passages in order of a hybrid (keyword + semantic) ranking.
         """
         corpus = self._selection(sources)
         chunks = corpus.chunks
         if sum(len(c.text) for c in chunks) <= self._fallback_max_chars:
             return [_as_retrieved(c) for c in chunks], len(chunks)
 
-        ranked = self.retriever("fallback", sources).retrieve(question, len(chunks))
-        kept: list[RetrievedChunk] = []
+        kept: dict[int, RetrievedChunk] = {}
         used = 0
-        for chunk in ranked:
-            if used + len(chunk.text) > self._fallback_max_chars:
-                continue
-            kept.append(chunk)
-            used += len(chunk.text)
+
+        def take(chunk: RetrievedChunk) -> None:
+            nonlocal used
+            if chunk.vector_id not in kept and used + len(chunk.text) <= self._fallback_max_chars:
+                kept[chunk.vector_id] = chunk
+                used += len(chunk.text)
+
+        pages: dict[tuple[str, int], list[EmbeddedChunk]] = {}
+        for c in chunks:
+            pages.setdefault((c.source_filename, c.page_number), []).append(c)
+        for page in _pages_to_read(seed):
+            whole = pages.get(page, [])
+            if used + sum(len(c.text) for c in whole) <= self._fallback_max_chars:
+                for c in whole:
+                    take(_as_retrieved(c))
+
+        for chunk in self.retriever("fallback", sources).retrieve(question, len(chunks)):
+            take(chunk)
         order = {c.vector_id: i for i, c in enumerate(chunks)}
-        kept.sort(key=lambda c: order[c.vector_id])
-        return kept, len(chunks)
+        return sorted(kept.values(), key=lambda c: order[c.vector_id]), len(chunks)
 
     def _plan(
         self, question: str, history: list[Exchange], llm: _Timed
@@ -552,7 +604,9 @@ class DemoService:
 
         # The passages fell short: read the whole document.
         first_status: Literal["partial", "not_found"] = first.evidence
-        document, total = self.document_passages(" ".join([complete, *queries]), sources)
+        document, total = self.document_passages(
+            " ".join([complete, *queries]), sources, seed=retrieved
+        )
         if {c.vector_id for c in document} <= {c.vector_id for c in retrieved}:
             # The passages already were the whole document; reading it again adds nothing.
             return result(first, answer_seconds)

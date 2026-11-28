@@ -25,6 +25,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.generation.calculator import Calculation
 from app.retrieval.base import RetrievedChunk
 
 
@@ -39,6 +40,15 @@ class ModelClaim(BaseModel):
 
 
 Evidence = Literal["found", "partial", "not_found"]
+
+
+class ModelCalculation(BaseModel):
+    """One computation the model asks the calculator to do (see `calculator.py`)."""
+
+    name: str = Field(description="Short snake_case name, e.g. total_credits.")
+    expression: str = Field(
+        description="Arithmetic using numbers from the SOURCES and earlier names, e.g. 17+24+25."
+    )
 
 
 class ModelAnswer(BaseModel):
@@ -65,6 +75,10 @@ class ModelAnswer(BaseModel):
         default="",
         description="When evidence is partial or not_found: one sentence on what the SOURCES lack.",
     )
+    calculations: list[ModelCalculation] = Field(
+        default_factory=list,
+        description="Every computed number, as a named expression; claims refer to it as {name}.",
+    )
 
 
 @dataclass(frozen=True)
@@ -86,7 +100,7 @@ class Citation:
     quote: str
 
     @classmethod
-    def from_chunk(cls, chunk: RetrievedChunk, *, quote_chars: int = 300) -> Citation:
+    def from_chunk(cls, chunk: RetrievedChunk, *, quote_chars: int = 800) -> Citation:
         quote = chunk.text.strip()
         if len(quote) > quote_chars:
             quote = quote[:quote_chars].rstrip() + "…"
@@ -112,6 +126,8 @@ class Answer:
     evidence: Evidence
     claims: tuple[Claim, ...] = ()
     missing: str = ""
+    # The calculator's working, shown under the answer.
+    calculations: tuple[Calculation, ...] = ()
     # Kept for observability rather than display: a nonzero count means the
     # model invented source numbers.
     dropped_source_ids: tuple[int, ...] = ()
