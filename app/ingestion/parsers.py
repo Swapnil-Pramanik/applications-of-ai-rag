@@ -10,16 +10,28 @@ OCR (`app/ingestion/ocr.py`) is opt-in via `ocr=True`, which only uploads pass.
 The benchmark corpus is parsed with OCR off, so a figure-only page in one of the
 18 papers can never change the measured eval numbers. Images are always OCR'd:
 they have no text layer to read.
+
+**Tables.** Plain text extraction reads a table cell by cell, so "Module",
+"Topics", "Lecture hours", "I", "Search ...", "12" come out as loose lines and
+nothing ties 12 to Module I. With `tables=True` (uploads only, like OCR), ruled
+PDF tables are found with PyMuPDF's `find_tables` and written one row per line
+with the column names repeated: "Module: I; Topics: Search ...; Lecture hours: 12".
+Every row then makes sense on its own, even when a chunk boundary splits the
+table. DOCX tables (which the paragraph reader used to drop entirely) are
+written the same way.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import docx
 import numpy as np
 import pymupdf
+from docx.table import Table
+from docx.text.paragraph import Paragraph
 
 from app.ingestion import ocr as ocr_engine
 
@@ -58,10 +70,53 @@ def _render_page(page: pymupdf.Page) -> ocr_engine.Image:
     return np.ascontiguousarray(rows[:, : pix.width])
 
 
-def parse_pdf(path: Path, *, ocr: bool = False) -> list[PageContent]:
+def table_rows(rows: list[list[str | None]]) -> str:
+    """A table as one line per row, each cell labelled with its column name."""
+    clean = [[" ".join((cell or "").split()) for cell in row] for row in rows if row]
+    if not clean:
+        return ""
+    header, body = clean[0], clean[1:]
+    if not body:
+        return " | ".join(header)
+    lines = []
+    for row in body:
+        cells = [
+            f"{name}: {value}" if name else value
+            for name, value in zip(header, row, strict=False)
+            if value
+        ]
+        if cells:
+            lines.append("; ".join(cells))
+    return "\n".join(lines)
+
+
+def _page_text_with_tables(page: Any) -> str:
+    """Page text in reading order, with each ruled table replaced by labelled rows.
+
+    `page` is a `pymupdf.Page`; typed as Any because pymupdf ships no types.
+    """
+    found = page.find_tables().tables
+    if not found:
+        text: str = page.get_text()
+        return text
+    boxes = [tuple(table.bbox) for table in found]
+
+    def inside_a_table(x: float, y: float) -> bool:
+        return any(x0 <= x <= x1 and y0 <= y <= y1 for x0, y0, x1, y1 in boxes)
+
+    items: list[tuple[float, float, str]] = []
+    for x0, y0, x1, y1, block_text, _, block_type in page.get_text("blocks", sort=True):
+        if block_type == 0 and not inside_a_table((x0 + x1) / 2, (y0 + y1) / 2):
+            items.append((y0, x0, block_text.strip()))
+    for table, (x0, y0, _, _) in zip(found, boxes, strict=True):
+        items.append((y0, x0, table_rows(table.extract())))
+    return "\n".join(text for _, _, text in sorted(items) if text)
+
+
+def parse_pdf(path: Path, *, ocr: bool = False, tables: bool = False) -> list[PageContent]:
     pages = []
     with pymupdf.open(path) as doc:  # type: ignore[no-untyped-call]  # pymupdf untyped
-        texts = [page.get_text() for page in doc]
+        texts = [_page_text_with_tables(page) if tables else page.get_text() for page in doc]
         scanned = [i for i, text in enumerate(texts) if len(text.strip()) < OCR_MIN_TEXT_CHARS]
         if ocr and len(scanned) > MAX_OCR_PAGES:
             raise OcrPageLimitError(
@@ -84,9 +139,17 @@ def parse_image(path: Path) -> list[PageContent]:
 
 
 def parse_docx(path: Path) -> list[PageContent]:
+    """Paragraphs and tables, in document order (tables as labelled rows)."""
     document = docx.Document(str(path))
-    text = "\n".join(p.text for p in document.paragraphs)
-    return [PageContent(page_number=1, text=text)]
+    parts: list[str] = []
+    for element in document.element.body.iterchildren():
+        tag = element.tag.rsplit("}", 1)[-1]
+        if tag == "p":
+            parts.append(Paragraph(element, document).text)
+        elif tag == "tbl":
+            table = Table(element, document)
+            parts.append(table_rows([[cell.text for cell in row.cells] for row in table.rows]))
+    return [PageContent(page_number=1, text="\n".join(parts))]
 
 
 def parse_text(path: Path) -> list[PageContent]:
@@ -104,10 +167,10 @@ _PARSERS = {
 }
 
 
-def parse_document(path: Path, *, ocr: bool = False) -> list[PageContent]:
+def parse_document(path: Path, *, ocr: bool = False, tables: bool = False) -> list[PageContent]:
     suffix = path.suffix.lower()
     if suffix == ".pdf":
-        return parse_pdf(path, ocr=ocr)
+        return parse_pdf(path, ocr=ocr, tables=tables)
     parser = _PARSERS.get(suffix)
     if parser is None:
         raise UnsupportedFormatError(

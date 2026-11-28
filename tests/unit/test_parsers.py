@@ -129,3 +129,76 @@ def test_photos_are_always_ocrd(tmp_path: Path, suffix: str) -> None:
     pages = parse_document(path)
     assert len(pages) == 1 and pages[0].ocr
     assert "retrieval" in pages[0].text.lower()
+
+
+# --- tables -----------------------------------------------------------------
+
+SYLLABUS_ROWS = [
+    ("Module", "Topics", "Lecture hours"),
+    ("I", "Uninformed search, informed search", "12"),
+    ("II", "Reasoning with uncertainty", "12"),
+    ("III", "Hacks and heuristics", "6"),
+]
+
+
+def ruled_table_pdf(path: Path) -> Path:
+    """A PDF with a heading, a ruled 3-column table, and a line after it."""
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((50, 60), "Course: Applications of AI", fontsize=14)
+    cols, y, h = [50, 110, 440, 540], 100, 24
+    for row in SYLLABUS_ROWS:
+        for c, value in enumerate(row):
+            page.draw_rect(pymupdf.Rect(cols[c], y, cols[c + 1], y + h), color=(0, 0, 0))
+            page.insert_text((cols[c] + 4, y + 16), value, fontsize=9)
+        y += h
+    page.insert_text((50, y + 30), "The project carries 30% of the marks.", fontsize=10)
+    doc.save(path)
+    return path
+
+
+def test_table_rows_label_every_cell_with_its_column() -> None:
+    text = parsers.table_rows([list(r) for r in SYLLABUS_ROWS[:2]])
+    assert text == "Module: I; Topics: Uninformed search, informed search; Lecture hours: 12"
+    assert parsers.table_rows([]) == ""
+    assert parsers.table_rows([["Only", "header"]]) == "Only | header"
+    # Empty cells are skipped and line breaks inside cells are flattened.
+    assert parsers.table_rows([["A", "B"], ["x\ny", None]]) == "A: x y"
+
+
+def test_a_ruled_pdf_table_becomes_labelled_rows_in_reading_order(tmp_path: Path) -> None:
+    path = ruled_table_pdf(tmp_path / "syllabus.pdf")
+    text = parse_pdf(path, tables=True)[0].text
+    lines = text.splitlines()
+
+    assert "Module: III; Topics: Hacks and heuristics; Lecture hours: 6" in lines
+    # Heading before the table, the closing sentence after it, and no loose cells.
+    assert lines[0] == "Course: Applications of AI"
+    assert lines[-1] == "The project carries 30% of the marks."
+    assert "Lecture hours" not in lines
+
+
+def test_table_detection_is_off_by_default(tmp_path: Path) -> None:
+    """The benchmark is parsed without it, so its measured numbers cannot move."""
+    path = ruled_table_pdf(tmp_path / "syllabus.pdf")
+    assert "Module: I;" not in parse_pdf(path)[0].text
+    assert "Module: I;" in parse_document(path, tables=True)[0].text
+
+
+def test_docx_tables_are_kept_in_order(tmp_path: Path) -> None:
+    document = docx.Document()
+    document.add_paragraph("Evaluation scheme")
+    table = document.add_table(rows=3, cols=2)
+    for r, row in enumerate([("Component", "Weightage"), ("Mid-term", "20%"), ("Project", "30%")]):
+        for c, value in enumerate(row):
+            table.cell(r, c).text = value
+    document.add_paragraph("End of scheme")
+    path = tmp_path / "scheme.docx"
+    document.save(str(path))
+
+    assert parse_docx(path)[0].text.splitlines() == [
+        "Evaluation scheme",
+        "Component: Mid-term; Weightage: 20%",
+        "Component: Project; Weightage: 30%",
+        "End of scheme",
+    ]
