@@ -3,11 +3,13 @@
 import { ArrowUp, PanelLeft, SquarePen, Upload } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import Backdrop from "@/components/Backdrop";
 import ChatTurn, { type Turn } from "@/components/ChatTurn";
 import SettingsMenu from "@/components/SettingsMenu";
 import SourcesPanel from "@/components/SourcesPanel";
 import SummaryCard from "@/components/SummaryCard";
 import UploadProgress, { type Upload as UploadState } from "@/components/UploadProgress";
+import Welcome from "@/components/Welcome";
 import {
   addSource,
   ask,
@@ -18,6 +20,7 @@ import {
   type Meta,
   type Source,
 } from "@/lib/api";
+import { exit, gsap, reducedMotion, revealIntro, useGSAP } from "@/lib/motion";
 
 const ACCEPT = ".pdf,.docx,.txt,.md,.png,.jpg,.jpeg";
 const DESKTOP = "(min-width: 1024px)";
@@ -47,9 +50,9 @@ function SidePanel({
   return (
     <aside
       aria-label={title}
-      className={`inverse fixed top-0 bottom-0 left-0 z-30 w-72 overflow-hidden border-r border-line bg-bg transition-all duration-300 ease-out lg:relative lg:z-auto lg:shrink-0 ${state}`}
+      className={`fixed top-0 bottom-0 left-0 z-30 w-72 overflow-hidden border-r border-line bg-card shadow-soft transition-all duration-300 ease-out lg:relative lg:z-auto lg:shrink-0 ${state}`}
     >
-      <div className="flex h-full w-72 flex-col">
+      <div data-intro data-intro-side className="flex h-full w-72 flex-col">
         <div className="flex h-14 shrink-0 items-center justify-between px-4">
           <h2 className="text-sm font-semibold">{title}</h2>
           <button
@@ -86,6 +89,46 @@ export default function Notebook() {
   const scroller = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const sendButton = useRef<HTMLButtonElement>(null);
+  const conversation = useRef<HTMLDivElement>(null);
+  const dropzone = useRef<HTMLButtonElement>(null);
+
+  // First load: the Sources column slides in, the header drops, the message box rises.
+  useGSAP(
+    () => {
+      if (reducedMotion()) return revealIntro(root.current);
+      gsap.set("[data-intro-side], [data-intro-head], [data-intro-composer]", { visibility: "visible" });
+      gsap
+        .timeline({ defaults: { ease: "power3.out" } })
+        .from("[data-intro-side]", { x: -28, opacity: 0, duration: 0.7 })
+        .from("[data-intro-head]", { y: -14, opacity: 0, duration: 0.5 }, 0.1)
+        .from("[data-intro-composer]", { y: 40, opacity: 0, scale: 0.97, duration: 0.9, ease: "back.out(1.6)" }, 0.2);
+    },
+    { scope: root },
+  );
+
+  // The drop area leans in while a file is dragged over the page.
+  useGSAP(
+    () => {
+      if (!dropzone.current || reducedMotion()) return;
+      gsap.to(dropzone.current, { scale: dragging ? 1.03 : 1, duration: 0.4, ease: dragging ? "back.out(2)" : "power2.out" });
+    },
+    { dependencies: [dragging] },
+  );
+
+  function animateSend() {
+    const button = sendButton.current;
+    const arrow = button?.querySelector("svg");
+    if (!button || !arrow || reducedMotion()) return;
+    gsap
+      .timeline()
+      .to(button, { scale: 0.86, duration: 0.1, ease: "power2.in" })
+      .to(arrow, { y: -22, opacity: 0, duration: 0.18, ease: "power2.in" }, 0)
+      .set(arrow, { y: 22 })
+      .to(button, { scale: 1, duration: 0.5, ease: "elastic.out(1.1, 0.45)" })
+      .to(arrow, { y: 0, opacity: 1, duration: 0.4, ease: "back.out(2.4)" }, "<");
+  }
 
   // Initial load: the API's in-memory notebook may already hold sources.
   useEffect(() => {
@@ -168,6 +211,7 @@ export default function Notebook() {
   async function run(text: string) {
     const q = text.trim();
     if (!q || !canAsk) return;
+    animateSend();
     const id = nextId.current++;
     const names = selectedSources.map((s) => s.filename);
     const strategies = meta?.strategies ?? [];
@@ -213,6 +257,7 @@ export default function Notebook() {
 
   return (
     <div
+      ref={root}
       className="flex h-full"
       onDragOver={(e) => {
         e.preventDefault();
@@ -257,9 +302,10 @@ export default function Notebook() {
         />
       </SidePanel>
 
-      <div className="relative flex min-w-0 flex-1 flex-col">
-        <SummaryCard sources={selectedSources} />
-        <header className="flex h-14 shrink-0 items-center justify-between px-3">
+      <div className="relative isolate flex min-w-0 flex-1 flex-col">
+        <Backdrop />
+        <SummaryCard sources={selectedSources} fold={turns.length > 0} />
+        <header data-intro data-intro-head className="flex h-14 shrink-0 items-center justify-between px-3">
           <div className="flex items-center gap-1">
             <button
               type="button"
@@ -270,13 +316,18 @@ export default function Notebook() {
             >
               <PanelLeft size={17} />
             </button>
-            <span className="px-1 text-[15px] font-semibold tracking-tight">Grounded Notebook</span>
+            <span className="flex items-center gap-2 px-1 text-[15px] font-semibold tracking-tight">
+              <span className="grid h-6 w-6 place-items-center rounded-lg border border-line bg-card text-[12px] shadow-soft">
+                G
+              </span>
+              Grounded Notebook
+            </span>
           </div>
           <div className="flex items-center gap-1">
             {turns.length > 0 && (
               <button
                 type="button"
-                onClick={() => setTurns([])}
+                onClick={() => exit(conversation.current, { opacity: 0, y: -16, filter: "blur(4px)" }, () => setTurns([]))}
                 className="rounded-lg p-2 text-muted hover:bg-surface hover:text-ink"
                 aria-label="New chat"
                 title="New chat"
@@ -292,24 +343,24 @@ export default function Notebook() {
             {loadError && <p className="mb-8 text-sm">{loadError}</p>}
 
             {sources.length === 0 ? (
-              <div className="fade-up pt-10 text-center sm:pt-20">
-                <h1 className="text-3xl font-semibold tracking-tight">Ask your documents</h1>
-                <p className="mx-auto mt-3 max-w-md text-muted">
+              <Welcome key="empty" title="Ask your documents" className="pt-10 text-center sm:pt-20">
+                <p data-intro className="mx-auto mt-3 max-w-md text-muted">
                   Add files and ask. Pick an uninformed, informed or reranked retrieval strategy and compare how fast
                   each one gets to the answer. Every answer comes from your files, with citations.
                 </p>
-                <div className="mx-auto mt-10 w-full max-w-md">
+                <div data-intro className="mx-auto mt-10 w-full max-w-md">
                   {upload ? (
                     <UploadProgress upload={upload} />
                   ) : (
                     <button
+                      ref={dropzone}
                       type="button"
                       onClick={() => fileInput.current?.click()}
-                      className={`flex w-full flex-col items-center gap-3 rounded-3xl border border-dashed px-6 py-12 transition-colors ${
-                        dragging ? "border-ink bg-surface" : "border-faint/60 hover:border-faint hover:bg-surface"
+                      className={`flex w-full flex-col items-center gap-3 rounded-3xl border border-dashed bg-card/80 px-6 py-12 shadow-soft backdrop-blur transition-[border-color,box-shadow] hover:shadow-float ${
+                        dragging ? "border-ink shadow-float" : "border-faint/60 hover:border-faint"
                       }`}
                     >
-                      <span className="grid h-11 w-11 place-items-center rounded-full bg-surface">
+                      <span data-bob className="grid h-11 w-11 place-items-center rounded-full border border-line bg-card shadow-soft">
                         <Upload size={19} className={dragging ? "text-ink" : "text-muted"} />
                       </span>
                       <span className="font-medium">{dragging ? "Drop to add it" : "Choose a file or drag it here"}</span>
@@ -324,20 +375,22 @@ export default function Notebook() {
                     </p>
                   )}
                 </div>
-              </div>
+              </Welcome>
             ) : turns.length === 0 ? (
-              <div className="fade-up pt-10 sm:pt-16">
-                <h1 className="text-center text-3xl font-semibold tracking-tight">
-                  {selectedSources.length === 0 ? "Select a source to begin" : "What would you like to know?"}
-                </h1>
-                <p className="mt-2 text-center text-sm text-faint">
+              <Welcome
+                // A new key per heading: SplitText rewrites the heading, so it must remount to change.
+                key={selectedSources.length === 0 ? "select" : "ready"}
+                title={selectedSources.length === 0 ? "Select a source to begin" : "What would you like to know?"}
+                className="pt-10 text-center sm:pt-16"
+              >
+                <p data-intro className="mt-2 text-center text-sm text-faint">
                   {selectedSources.length === 0
                     ? "Tick a file in Sources"
                     : `Ask anything about ${selectedSources.map((s) => s.filename).join(", ")}`}
                 </p>
-              </div>
+              </Welcome>
             ) : (
-              <div className="space-y-10">
+              <div ref={conversation} className="space-y-10">
                 {turns.map((turn) => (
                   <ChatTurn key={turn.id} turn={turn} animate={turn.id === lastId} onGrow={followBottom} />
                 ))}
@@ -349,13 +402,13 @@ export default function Notebook() {
         <footer className="relative shrink-0 px-4 pt-1 pb-3">
           {/* Soft fade so the conversation scrolls away under the composer instead of being cut. */}
           <div aria-hidden className="pointer-events-none absolute inset-x-0 -top-8 h-8 bg-gradient-to-t from-bg to-transparent" />
-          <div className="mx-auto max-w-3xl">
+          <div data-intro data-intro-composer className="mx-auto max-w-3xl">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 run(question);
               }}
-              className="inverse flex items-end gap-1 rounded-3xl border border-line bg-surface py-2 pr-2 pl-5 transition-colors focus-within:border-faint shadow-[0_8px_30px_rgba(0,0,0,0.12)]"
+              className="flex items-end gap-1 rounded-3xl border border-line bg-card py-2 pr-2 pl-5 shadow-float transition-[border-color,box-shadow] duration-300 focus-within:border-faint focus-within:shadow-[0_0_0_4px_var(--accent-soft),var(--shadow-lg)]"
             >
               <textarea
                 ref={textarea}
@@ -393,6 +446,7 @@ export default function Notebook() {
                 onCompare={setCompare}
               />
               <button
+                ref={sendButton}
                 type="submit"
                 disabled={!canAsk || !question.trim()}
                 className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-ink text-bg transition-opacity disabled:opacity-20"

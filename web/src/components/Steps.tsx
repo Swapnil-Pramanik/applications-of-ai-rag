@@ -1,3 +1,4 @@
+import CountUp from "@/components/CountUp";
 import type { QueryResponse } from "@/lib/api";
 
 const s = (x: number) => `${x.toFixed(x < 0.1 ? 2 : 1)} s`;
@@ -45,7 +46,7 @@ export default function Steps({ result }: { result: QueryResponse }) {
       ))}
       <span className="font-medium text-ink">
         {" "}
-        · total <span className="tabular-nums">{s(result.seconds)}</span>
+        · total <CountUp value={s(result.seconds)} />
       </span>
       {result.waited_seconds > 0 && (
         <span className="text-faint" title="Groq's free tier allows about 8,000 tokens a minute">

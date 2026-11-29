@@ -1,6 +1,12 @@
+"use client";
+
 import { FileText } from "lucide-react";
+import { useRef } from "react";
+
+import CountUp from "@/components/CountUp";
 
 import type { UploadProgress as ServerProgress } from "@/lib/api";
+import { gsap, reducedMotion, useGSAP } from "@/lib/motion";
 
 export interface Upload {
   filename: string;
@@ -56,8 +62,30 @@ function size(bytes: number) {
 export default function UploadProgress({ upload }: { upload: Upload }) {
   const { fraction, label, busy } = describe(upload);
   const percent = Math.round(fraction * 100);
+  const root = useRef<HTMLDivElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
+
+  // The card slides in, and a highlight sweeps along the bar while it fills.
+  useGSAP(
+    () => {
+      if (reducedMotion()) return;
+      gsap.from(root.current, { y: 10, opacity: 0, scale: 0.97, duration: 0.5, ease: "back.out(1.7)" });
+      gsap.fromTo("[data-sheen]", { xPercent: -100 }, { xPercent: 400, duration: 1.4, ease: "power1.inOut", repeat: -1, repeatDelay: 0.3 });
+    },
+    { scope: root },
+  );
+  // The bar eases to each new value instead of jumping.
+  useGSAP(
+    () => {
+      const width = `${Math.max(2, percent)}%`;
+      if (reducedMotion()) gsap.set(bar.current, { width });
+      else gsap.to(bar.current, { width, duration: 0.7, ease: "power2.out" });
+    },
+    { dependencies: [percent] },
+  );
+
   return (
-    <div className="fade-up rounded-xl border border-line px-3 py-2.5 text-left" aria-live="polite">
+    <div ref={root} className="rounded-xl border border-line bg-card px-3 py-2.5 text-left shadow-soft" aria-live="polite">
       <div className="flex items-center gap-2">
         <FileText size={15} className="shrink-0 text-faint" />
         <span className="min-w-0 flex-1 truncate text-sm" title={upload.filename}>
@@ -66,7 +94,7 @@ export default function UploadProgress({ upload }: { upload: Upload }) {
         <span className="shrink-0 text-xs text-faint tabular-nums">{size(upload.size)}</span>
       </div>
       <div
-        className="mt-2 h-1 overflow-hidden rounded-full bg-line"
+        className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface"
         role="progressbar"
         aria-valuemin={0}
         aria-valuemax={100}
@@ -74,13 +102,15 @@ export default function UploadProgress({ upload }: { upload: Upload }) {
         aria-label={`Adding ${upload.filename}`}
       >
         <div
-          className={`h-full rounded-full bg-ink transition-[width] duration-300 ease-out ${busy ? "animate-pulse" : ""}`}
-          style={{ width: `${Math.max(2, percent)}%` }}
-        />
+          ref={bar}
+          className={`relative h-full w-[2%] overflow-hidden rounded-full bg-ink ${busy ? "animate-pulse" : ""}`}
+        >
+          <span data-sheen className="absolute inset-y-0 left-0 w-1/4 bg-gradient-to-r from-transparent via-white/50 to-transparent" />
+        </div>
       </div>
       <div className="mt-1.5 flex justify-between text-xs text-muted">
         <span className="truncate">{label}</span>
-        <span className="shrink-0 pl-2 tabular-nums">{percent}%</span>
+        <CountUp value={`${percent}%`} duration={0.7} className="shrink-0 pl-2" />
       </div>
     </div>
   );

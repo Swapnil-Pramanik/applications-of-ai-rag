@@ -98,7 +98,7 @@ passages in 0.8 s. A single question is an illustration, not a measurement.
 
 | Feature | Status | Where |
 |---|---|---|
-| Notebook UI: ChatGPT-style chat with typed replies, black-and-white design, collapsible Sources column, settings menu inside the message box, floating summary card, drop-anywhere upload, light page with dark elements | Done | `web/` |
+| Notebook UI: ChatGPT-style chat with typed replies, black-and-white design, collapsible Sources column, settings menu inside the message box, floating summary card, drop-anywhere upload, light-mode design with GSAP motion | Done | `web/` |
 | Three retrieval strategies in three categories (uninformed / informed / informed + reranked), per selection of sources | Done | `ui/service.py` `STRATEGIES`, `DemoService.retriever` |
 | Answers only from the document, each claim cited; no general-knowledge answers | Done | `app/generation/prompts.py`, `schema.py`, `citations.py` |
 | Conversation memory (last 3 turns) and query planning: follow-ups rewritten, up to 3 searches per question, merged | Done | `app/generation/planner.py`, `DemoService._plan`, `_retrieve` |
@@ -200,7 +200,8 @@ client implements `StructuredClient.generate(prompt) -> ModelAnswer`.
 │   ├── src/app/               # layout.tsx (fonts), globals.css (colour tokens), page.tsx
 │   ├── src/lib/api.ts         # typed fetch client; types mirror api/schemas.py
 │   ├── src/lib/useTypewriter.ts # typed-out replies (presentational)
-│   ├── src/components/        # Notebook, SourcesPanel, UploadProgress, ChatTurn, CitationBubble, Steps, CompareTable, Evidence, SettingsMenu, SummaryCard
+│   ├── src/lib/motion.ts      # GSAP set-up (useGSAP, SplitText, reduced motion, exit)
+│   ├── src/components/        # Notebook, SourcesPanel, UploadProgress, ChatTurn, CitationBubble, Steps, CompareTable, Evidence, SettingsMenu, SummaryCard, Welcome, Backdrop, CountUp
 │   └── README.md              # per-file table for the frontend
 ├── eval/
 │   ├── golden_set/            # questions.jsonl (60 verified), adversarial.jsonl (40), README.md
@@ -344,12 +345,13 @@ without ruling lines are not detected as tables (their text is still read, cell 
 
 ## Design system
 
-Chat-first and black-and-white only: white page (always light) with dark elements (Sources column, message box, your questions, summary card, citation bubble), greys, Inter, hairline
-borders; status shown by icons, weight and labels, never colour. Two areas: the Sources column and
+Chat-first, light mode and black-and-white only: an off-white page with white surfaces raised by soft
+shadows, greys, Inter, hairline borders; status shown by icons, weight and labels, never colour. Two areas: the Sources column and
 the chat; settings open from a sliders icon inside the message box, and the source summary floats
 in a rounded card in the top-right corner. Replies are typed out client-side
-(`web/src/lib/useTypewriter.ts`). Colour tokens are CSS variables in `web/src/app/globals.css`
-(`--bg`, `--surface`, `--ink`, `--muted`, `--faint`, `--line`, `--accent`, `--accent-soft`,
+(`web/src/lib/useTypewriter.ts`). Motion is GSAP (`web/src/lib/motion.ts`; entrances, count-ups,
+speed bars, springy menus; none with reduced motion). Colour tokens are CSS variables in `web/src/app/globals.css`
+(`--bg`, `--card`, `--surface`, `--ink`, `--muted`, `--faint`, `--line`, `--accent`, `--accent-soft`,
 `--good`, `--warn`, `--bad`) exposed to Tailwind as `bg-bg`, `text-muted`, etc. Details in
 `web/README.md`.
 
@@ -359,7 +361,7 @@ Runtime: `sentence-transformers` (brings `numpy`), `faiss-cpu`, `rank-bm25`, `py
 table detection), `python-docx`, `opencv-python-headless` and `pytesseract` (OCR), `google-genai`,
 `httpx` (Groq calls), `pydantic-settings`, `structlog`, `fastapi`, `uvicorn`, `python-multipart`.
 Frontend (`web/package.json`): `next` 16, `react` 19, `tailwindcss` 4, `typescript`, `eslint`,
-`lucide-react`. Dev: `pytest`, `pytest-asyncio`, `pytest-cov`, `ruff`, `mypy`. Managed with `uv`
+`lucide-react`, `gsap` and `@gsap/react` (animation). Dev: `pytest`, `pytest-asyncio`, `pytest-cov`, `ruff`, `mypy`. Managed with `uv`
 (Python 3.11) and `npm` (Node 22+).
 
 **System dependency: Tesseract**, only for scanned PDFs and photos (`brew install tesseract`).

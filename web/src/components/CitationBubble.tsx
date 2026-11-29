@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { Citation } from "@/lib/api";
+import { gsap, reducedMotion, useGSAP } from "@/lib/motion";
 
 const WIDTH = 340;
 const GAP = 8;
@@ -51,6 +52,23 @@ export default function CitationBubble({
     });
   }, [anchor, citation]);
 
+  // Once placed, the bubble grows out of the number it belongs to.
+  useGSAP(
+    () => {
+      if (!place || reducedMotion()) return;
+      gsap.from(bubble.current, {
+        opacity: 0,
+        scale: 0.9,
+        y: place.above ? 8 : -8,
+        transformOrigin: `${place.arrow}px ${place.above ? "100%" : "0%"}`,
+        duration: 0.4,
+        ease: "back.out(2)",
+      });
+      gsap.from(bubble.current!.querySelectorAll("p, blockquote"), { y: 6, opacity: 0, stagger: 0.06, duration: 0.35, delay: 0.08 });
+    },
+    { dependencies: [place?.left, place?.top] },
+  );
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     const onDown = (e: MouseEvent) => {
@@ -75,7 +93,7 @@ export default function CitationBubble({
       ref={bubble}
       role="dialog"
       aria-label={`Source ${citation.number}`}
-      className="inverse fade-up fixed z-50 rounded-2xl border border-line bg-bg px-4 py-3 shadow-[0_8px_30px_rgba(0,0,0,0.12)]"
+      className="fixed z-50 rounded-2xl border border-line bg-card px-4 py-3 shadow-float"
       style={{
         width: Math.min(
           WIDTH,
@@ -89,7 +107,7 @@ export default function CitationBubble({
       {place && (
         <span
           aria-hidden
-          className={`absolute h-2.5 w-2.5 rotate-45 border-line bg-bg ${
+          className={`absolute h-2.5 w-2.5 rotate-45 border-line bg-card ${
             place.above
               ? "-bottom-[6px] border-r border-b"
               : "-top-[6px] border-t border-l"

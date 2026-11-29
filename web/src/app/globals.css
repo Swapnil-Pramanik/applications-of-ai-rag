@@ -1,45 +1,31 @@
 @import "tailwindcss";
 
-/* Black and white only. Status is shown with icons and weight, never colour, so the
-   semantic tokens (good/warn/bad, accent) are all shades of grey.
-   Always light: the page is white, and a few elements (the Sources column, the message box
-   and its settings menu, your questions, the summary card and the citation bubble) are dark.
-   They use the same utilities; `.inverse` just redefines the tokens for everything inside it. */
+/* Light mode, black and white only. Status is shown with icons and weight, never colour,
+   so the semantic tokens (good/warn/bad, accent) are greys too.
+   Light-mode rules followed here: an off-white page with pure-white surfaces lifted by soft
+   shadows (elevation by shadow, never by darkness), hairline borders, near-black (not pure
+   black) text, and greys dark enough to keep WCAG AA contrast on white. */
 :root {
   color-scheme: light;
-  --bg: #ffffff;
-  --surface: #f4f4f4;
-  --ink: #0a0a0a;
-  --muted: #5c5c5c;
-  --faint: #9a9a9a;
-  --line: #e6e6e6;
-  --accent: #0a0a0a;
-  --accent-soft: #ececec;
-  --good: #0a0a0a;
-  --warn: #0a0a0a;
-  --bad: #0a0a0a;
-}
-
-@layer components {
-  .inverse {
-    color-scheme: dark;
-    --bg: #111111;
-    --surface: #1f1f1f;
-    --ink: #f5f5f5;
-    --muted: #a8a8a8;
-    --faint: #767676;
-    --line: #2e2e2e;
-    --accent: #f5f5f5;
-    --accent-soft: #2e2e2e;
-    --good: #f5f5f5;
-    --warn: #f5f5f5;
-    --bad: #f5f5f5;
-    color: var(--ink);
-  }
+  --bg: #fafafa; /* the page */
+  --card: #ffffff; /* raised surfaces: sidebar, composer, cards, popovers */
+  --surface: #f2f2f3; /* quiet fills: your questions, hovers, chips */
+  --ink: #18181b;
+  --muted: #52525b;
+  --faint: #8e8e96;
+  --line: #e7e7ea;
+  --accent: #18181b;
+  --accent-soft: #ececee;
+  --good: #18181b;
+  --warn: #18181b;
+  --bad: #18181b;
+  --shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.04), 0 1px 3px rgba(24, 24, 27, 0.06);
+  --shadow-lg: 0 2px 6px rgba(24, 24, 27, 0.04), 0 12px 32px -6px rgba(24, 24, 27, 0.12);
 }
 
 @theme inline {
   --color-bg: var(--bg);
+  --color-card: var(--card);
   --color-surface: var(--surface);
   --color-ink: var(--ink);
   --color-muted: var(--muted);
@@ -51,6 +37,8 @@
   --color-warn: var(--warn);
   --color-bad: var(--bad);
   --font-sans: var(--font-inter);
+  --shadow-soft: var(--shadow-sm);
+  --shadow-float: var(--shadow-lg);
 }
 
 body {
@@ -89,6 +77,17 @@ body {
   to { opacity: 1; transform: none; }
 }
 .fade-up { animation: fade-up 0.3s ease-out both; }
+
+/* Elements that GSAP brings in on first load start hidden so they never flash before the
+   animation; lib/motion.ts reveals them at once when the reader prefers reduced motion. */
+[data-intro] { visibility: hidden; }
+
+/* A faint dot grid behind the chat, fading out towards the edges. */
+.dot-grid {
+  background-image: radial-gradient(circle, rgba(24, 24, 27, 0.09) 1px, transparent 1px);
+  background-size: 22px 22px;
+  mask-image: radial-gradient(ellipse 70% 60% at 50% 35%, #000 20%, transparent 75%);
+}
 
 @media (prefers-reduced-motion: reduce) {
   .fade-up, .shimmer, .caret::after { animation: none; }

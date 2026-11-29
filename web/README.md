@@ -19,7 +19,8 @@ a slow Gemini call (up to ~45 s on the free tier) cannot hit a proxy timeout.
 | File | Responsibility |
 |---|---|
 | `src/app/layout.tsx` | Inter font, metadata, `suppressHydrationWarning` on `<html>` (extension attributes) |
-| `src/app/globals.css` | black-and-white tokens (always light, plus `.inverse` for the dark elements), Tailwind v4 theme, `fade-up`, `caret` (typing cursor) and `shimmer` (thinking) |
+| `src/app/globals.css` | light-mode black-and-white tokens (`--bg` page, `--card` raised surfaces, `--shadow-sm/lg` elevation), Tailwind v4 theme, `[data-intro]` (hidden until GSAP reveals it), `.dot-grid` backdrop, `caret` (typing cursor) and `shimmer` (thinking) |
+| `src/lib/motion.ts` | GSAP set-up: registers `useGSAP` and `SplitText`, default ease, `reducedMotion()`, `revealIntro()` and `exit()` (play an exit animation, then unmount) |
 | `src/app/page.tsx` | renders `Notebook` |
 | `src/lib/useTypewriter.ts` | reveals an answer character by character (~2.5 s max; instant with reduced motion). Presentational only: the API returns the full answer |
 | `src/lib/api.ts` | typed client: `getMeta`, `getSources`, `addSource` (XHR for byte progress + polls `/api/uploads/{id}`), `removeSource`, `ask`; types mirror `api/schemas.py` |
@@ -31,12 +32,17 @@ a slow Gemini call (up to ~45 s on the free tier) cannot hit a proxy timeout.
 | `src/components/Steps.tsx` | one line: strategy, category, understand / retrieve / answer / whole-document times, total, and any rate-limit wait (not counted) |
 | `src/components/CompareTable.tsx` | Compare mode: the three strategies on the same question, with retrieve / answer / whole-doc / total seconds and the result; fastest marked |
 | `src/components/Evidence.tsx` | the 5 passages the strategy retrieved, with scores (BM25, cosine or cross-encoder) |
+| `src/components/Welcome.tsx` | welcome heading whose letters rise in (SplitText), then the rest of the welcome block; `data-bob` items float |
+| `src/components/Backdrop.tsx` | decorative backdrop behind the chat: a dot grid and three soft grey glows drifting slowly |
+| `src/components/CountUp.tsx` | a number that counts up to its value, keeping its formatting (calculator results, timings, upload %) |
 | `src/components/SettingsMenu.tsx` | the sliders button inside the message box (shows the current strategy) and the menu it opens above it: the three strategies with their category and a one-line explanation, Compare all three and Write answers switches, the model name; closes on Escape or an outside click |
-| `src/components/SummaryCard.tsx` | floating rounded card in the top-right corner with each selected source's summary; open by default from 1280 px wide, a folded pill below that; click the header to fold or unfold |
+| `src/components/SummaryCard.tsx` | floating rounded card in the top-right corner with each selected source's summary; open by default from 1280 px wide, a folded pill below that; click the header to fold or unfold; folds itself when the conversation starts, and is only as wide as its label when folded |
 
 ## Design
 
-Chat-first and **black and white only**, always in light mode: a white page with dark elements (the Sources column, the message box and its settings menu, your questions, the summary card and the citation bubble), greys, no accent colour. The dark elements use the same utilities inside an `.inverse` wrapper, which redefines the colour tokens.
+Chat-first, **light mode only, black and white only**: an off-white page (`#fafafa`) with pure-white
+surfaces raised by soft shadows (elevation by shadow, never by darkness), hairline borders, near-black
+text and greys that keep AA contrast. No dark panels and no accent colour.
 Status is carried by icons and weight, not colour (the `good/warn/bad/accent` tokens are greys).
 Two areas only: Sources (left) is a side column, open at first load on desktop and collapsible from
 its header or the top bar (on phones it starts closed and slides over the chat), and the chat.
@@ -46,4 +52,19 @@ out, with citations, the step timings and evidence appearing once the typing fin
 live in `globals.css` (`--bg --surface --ink --muted --faint --line …`). Icons: `lucide-react`
 (pinned).
 
-Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, `lucide-react` icons. No component library.
+**Motion (GSAP, `gsap` + `@gsap/react`, pinned).** Every animation starts from or ends at the
+element's normal state, so it is decoration only, and none plays when the OS asks for reduced
+motion. What moves:
+- First load: the Sources column slides in, the header drops, the message box rises with a spring.
+- Welcome headings: letters rise into place (SplitText), the subtitle and upload area follow; the upload icon floats; the drop area leans in while a file is dragged over.
+- Backdrop: soft grey glows drift behind a dot grid.
+- Sources: rows slide in when added and fold away when removed; the checkbox springs when ticked.
+- Upload: the card springs in, the bar eases to each value with a sheen sweeping across it, and the percentage counts up.
+- Chat: your question slides in from the right; the assistant mark spins in and breathes (with a ripple) while it searches; citation numbers pop in as their sentence finishes; the calculator card and its rows stagger in and the results count up; the notes and timings stagger in; the total time counts up; retrieved passages unfold.
+- Compare: rows slide in, then speed bars grow to each strategy's time and the fastest marker pops.
+- Send: the arrow flies out and back and the button bounces. New chat: the conversation blurs away.
+- Settings menu: grows out of the button while the sliders icon turns; a pill slides to the chosen strategy and its tick pops; the switch knobs spring across. It closes with a short exit animation.
+- Summary card: drops in from the corner; unfolds and folds with height animations.
+- Citation bubble: grows out of the clicked number.
+
+Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, `lucide-react` icons, GSAP 3.13 (`gsap`, `@gsap/react`) for motion. No component library.
