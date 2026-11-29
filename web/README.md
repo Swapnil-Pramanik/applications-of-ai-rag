@@ -36,7 +36,7 @@ a slow Gemini call (up to ~45 s on the free tier) cannot hit a proxy timeout.
 | `src/components/Evidence.tsx` | the 5 passages the strategy retrieved, with scores (BM25, cosine or cross-encoder) |
 | `src/components/AnswerChart.tsx` | an answer's numbers as a bar, line or pie chart, drawn as SVG at the real width (no chart library): black and white at rest (series told apart by solid / hatched / white fills or dash patterns), the hovered bar/point/slice fills with a pop colour and shows its value; bars grow, lines sweep in (clip reveal, keeping dashes), points pop, slices sweep (DrawSVG); "Table" switches to the numbers; ≈ values (estimated from a figure) are dashed and footnoted; the pie legend moves under the donut on narrow screens |
 | `src/components/Welcome.tsx` | numbered mono eyebrow that scrambles in, then a big caps heading whose letters punch up (SplitText), then the rest of the welcome block; `data-draw` icons draw, `data-bob` items float |
-| `src/components/Backdrop.tsx` | decorative backdrop behind the chat: graph paper and three faint outlined shapes that turn, drift and lean away from the pointer |
+| `src/components/Backdrop.tsx` | decorative backdrop behind the chat: faint graph paper that fades in |
 | `src/components/Marquee.tsx` | endless ticker strip under the header on the welcome screens (what the app does); slows under the pointer |
 | `src/components/CountUp.tsx` | a number that counts up to its value, keeping its formatting (calculator results, timings, upload %) |
 | `src/components/SettingsMenu.tsx` | the sliders button inside the message box (shows the current strategy) and the menu it opens above it: the three strategies with their category and a one-line explanation, Compare all three and Write answers switches, the model name; closes on Escape or an outside click |
@@ -67,7 +67,6 @@ and none plays when the OS asks for reduced motion. What moves:
 - Every button (`data-press`): lifts up-left on hover as a shadow appears and it fills with its colour, sinks flat into the page when pressed, springs back on release; leaving fades it back to black and white.
 - First load: the Sources column slides in, the header items drop, the message box rises and lands with its shadow growing. Focusing the message box lifts it and turns its shadow blue.
 - Welcome: the `[01]` eyebrow resolves out of block characters, the heading's letters punch up, the upload icon draws itself and floats; the drop area tilts and turns blue while a file is dragged over. A ticker scrolls under the header.
-- Backdrop: outlined shapes turn and drift and lean away from the pointer.
 - Sources: rows slide in when added and fold away when removed; the checkbox springs and its tick draws.
 - Upload: the card lands, the green-and-yellow striped bar eases to each value while its stripes march, and the percentage counts up.
 - Chat: your question slides in and lands; the black "G" mark turns a quarter at a time while it searches (and rolls on to upright when done) beside a status line that resolves out of block characters and a four-cell loader with a colour wave; citation numbers pop in; boxes (tables, calculator, compare) land and settle flat; table rows, list items and notes stagger in; results and the total count up; the passages toggle's plus turns into a cross.
