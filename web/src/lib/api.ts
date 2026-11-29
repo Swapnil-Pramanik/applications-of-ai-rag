@@ -40,7 +40,8 @@ export interface QueryResponse {
   family_label: string;
   status: Status;
   answered_from: "passages" | "document" | null;
-  claims: { text: string; sources: number[] }[];
+  // kind: how to lay the block out; consecutive bullet/numbered blocks form one list.
+  claims: { kind: "paragraph" | "heading" | "bullet" | "numbered" | "table"; text: string; sources: number[] }[];
   sources: Citation[];
   missing: string | null;
   calculations: { name: string; expression: string; value: string }[];

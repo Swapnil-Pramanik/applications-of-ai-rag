@@ -7,9 +7,10 @@ actually returned.
 1. **Resolve.** A `source_id` of 3 becomes `chunks[2]`. Out-of-range and
    duplicate ids are dropped and counted.
 2. **Enforce.** Under `require_citation_per_claim`, a claim with no valid
-   citation is removed, and the answer is marked `partial` (if anything is
-   left) or `not_found` (if nothing is), so the UI never shows an uncited claim
-   as coming from the documents.
+   citation is removed (headings excepted: a section title states no fact, but
+   one left with nothing under it is removed too), and the answer is marked
+   `partial` (if anything is left) or `not_found` (if nothing is), so the UI
+   never shows an uncited claim as coming from the documents.
 3. **Assemble.** Citations are built from our records of the passages, so
    filename, page and chunk index never come from the model's text.
 
@@ -56,6 +57,15 @@ def resolve_source_ids(
     return resolved, dropped
 
 
+def _drop_empty_headings(claims: list[Claim]) -> list[Claim]:
+    """Remove headings with no factual block right after them."""
+    return [
+        claim
+        for i, claim in enumerate(claims)
+        if claim.kind != "heading" or (i + 1 < len(claims) and claims[i + 1].kind != "heading")
+    ]
+
+
 def assemble(
     model_answer: ModelAnswer,
     chunks: list[RetrievedChunk],
@@ -74,17 +84,26 @@ def assemble(
     all_dropped: list[int] = []
     removed = 0
     for model_claim in model_answer.claims:
+        text = fill_in(clean_claim_text(model_claim.text), calculations)
+        if model_claim.kind == "heading":
+            if text:
+                claims.append(Claim(text=text.strip("# ").strip(), citations=(), kind="heading"))
+            continue
         resolved, dropped = resolve_source_ids(model_claim.source_ids, chunks)
         all_dropped.extend(dropped)
         if not resolved and strict:
             removed += 1
             continue
+        if not text:
+            continue
         claims.append(
             Claim(
-                text=fill_in(clean_claim_text(model_claim.text), calculations),
+                text=text,
                 citations=tuple(Citation.from_chunk(chunk) for chunk in resolved),
+                kind=model_claim.kind,
             )
         )
+    claims = _drop_empty_headings(claims)
 
     if not claims:
         evidence = "not_found"

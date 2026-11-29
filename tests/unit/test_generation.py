@@ -342,3 +342,65 @@ def test_the_prompt_forbids_totalling_an_incomplete_set() -> None:
 
     assert "every member of that set" in SYSTEM_INSTRUCTION
     assert 'set `evidence` to "partial"' in SYSTEM_INSTRUCTION
+
+
+def test_block_kinds_pass_through_so_the_ui_can_lay_out_lists_and_tables() -> None:
+    model_answer = ModelAnswer(
+        evidence="found",
+        claims=[
+            ModelClaim(kind="paragraph", text="Two semesters differ.", source_ids=[1]),
+            ModelClaim(kind="bullet", text="**Semester I**: 17 credits", source_ids=[1]),
+            ModelClaim(kind="table", text="| Sem | Cr |\n|---|---|\n| I | 17 |", source_ids=[2]),
+        ],
+    )
+    answer = assemble(model_answer, CHUNKS)
+    assert [c.kind for c in answer.claims] == ["paragraph", "bullet", "table"]
+    assert answer.evidence == "found"
+
+
+def test_a_heading_needs_no_source_and_does_not_downgrade_the_answer() -> None:
+    model_answer = ModelAnswer(
+        evidence="found",
+        claims=[
+            ModelClaim(kind="heading", text="## Credits", source_ids=[]),
+            ModelClaim(kind="bullet", text="Semester I: 17", source_ids=[1]),
+        ],
+    )
+    answer = assemble(model_answer, CHUNKS, require_citation_per_claim=True)
+    assert answer.evidence == "found"
+    assert answer.claims[0].kind == "heading" and answer.claims[0].text == "Credits"
+    assert answer.claims[0].citations == ()
+    # Headings state no fact, so they stay out of the plain-text answer.
+    assert answer.text == "Semester I: 17"
+
+
+def test_a_heading_left_with_nothing_under_it_is_removed() -> None:
+    model_answer = ModelAnswer(
+        evidence="found",
+        claims=[
+            ModelClaim(kind="heading", text="Credits", source_ids=[]),
+            ModelClaim(kind="bullet", text="An uncited guess", source_ids=[]),
+            ModelClaim(kind="heading", text="Research", source_ids=[]),
+            ModelClaim(kind="paragraph", text="Research is 1 credit.", source_ids=[1]),
+        ],
+    )
+    answer = assemble(model_answer, CHUNKS, require_citation_per_claim=True)
+    assert [(c.kind, c.text) for c in answer.claims] == [
+        ("heading", "Research"),
+        ("paragraph", "Research is 1 credit."),
+    ]
+    assert answer.evidence == "partial"
+
+
+def test_only_headings_is_not_an_answer() -> None:
+    model_answer = ModelAnswer(
+        evidence="found", claims=[ModelClaim(kind="heading", text="Credits", source_ids=[])]
+    )
+    assert assemble(model_answer, CHUNKS).evidence == "not_found"
+
+
+def test_the_prompt_asks_for_chat_style_formatting() -> None:
+    from app.generation.prompts import SYSTEM_INSTRUCTION
+
+    for kind in ('"bullet"', '"numbered"', '"table"', '"heading"', "**bold**"):
+        assert kind in SYSTEM_INSTRUCTION

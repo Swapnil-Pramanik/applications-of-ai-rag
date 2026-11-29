@@ -28,11 +28,33 @@ from pydantic import BaseModel, Field
 from app.generation.calculator import Calculation
 from app.retrieval.base import RetrievedChunk
 
+BlockKind = Literal["paragraph", "heading", "bullet", "numbered", "table"]
+
 
 class ModelClaim(BaseModel):
-    """One assertion the model makes, plus the sources it says support it."""
+    """One block of the answer: a cited claim, laid out the way a chat app would show it.
 
-    text: str = Field(description="A single factual claim, stated in one or two sentences.")
+    `kind` lets an answer be more than a stack of paragraphs: consecutive
+    `bullet`/`numbered` blocks become one list, a `table` holds a Markdown
+    table, and a `heading` titles the blocks under it. Every kind except
+    `heading` is a factual claim and needs its own sources; a heading states
+    no fact, so it needs none.
+    """
+
+    kind: BlockKind = Field(
+        default="paragraph",
+        description=(
+            "paragraph: one or two sentences. bullet: one item of an unordered list. "
+            "numbered: one step of an ordered list. table: a whole Markdown table (header row, "
+            "separator row, data rows). heading: a short section title (no sources needed)."
+        ),
+    )
+    text: str = Field(
+        description=(
+            "The block's text. May use **bold**, *italic* and `code`. For a table, the Markdown "
+            "table itself. No source numbers in the text."
+        )
+    )
     source_ids: list[int] = Field(
         default_factory=list,
         description="1-based numbers of the sources supporting this claim, from the SOURCES block.",
@@ -117,6 +139,7 @@ class Citation:
 class Claim:
     text: str
     citations: tuple[Citation, ...]
+    kind: BlockKind = "paragraph"
 
 
 @dataclass(frozen=True)
@@ -134,7 +157,8 @@ class Answer:
 
     @property
     def text(self) -> str:
-        return " ".join(claim.text for claim in self.claims)
+        """The factual blocks as plain text (headings left out), e.g. for conversation history."""
+        return " ".join(claim.text for claim in self.claims if claim.kind != "heading")
 
     @property
     def citations(self) -> tuple[Citation, ...]:

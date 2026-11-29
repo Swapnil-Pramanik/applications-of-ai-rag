@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -58,6 +59,8 @@ class Source(BaseModel):
 
 
 class ClaimOut(BaseModel):
+    # How to lay the block out: consecutive bullet/numbered blocks form one list.
+    kind: Literal["paragraph", "heading", "bullet", "numbered", "table"] = "paragraph"
     text: str
     sources: list[int]
 
@@ -121,7 +124,7 @@ def to_response(result: DemoResult) -> QueryResponse:
         status=result.status,
         answered_from=result.answered_from,
         claims=[
-            ClaimOut(text=claim.text, sources=numbers)
+            ClaimOut(kind=claim.kind, text=claim.text, sources=numbers)
             for claim, numbers in (numbered_claims(answer) if answer else [])
         ],
         sources=[

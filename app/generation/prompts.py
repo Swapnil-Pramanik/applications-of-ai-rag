@@ -50,15 +50,30 @@ fully, "partial" if they answer part of it, "not_found" if they do not answer it
 lists carefully before deciding.
 
 6. Put the answer into `claims`: start with the direct answer, then the supporting details. Each \
-claim is one or two sentences and lists the source numbers that support it in `source_ids`. Never \
-cite a number that is not in the SOURCES block, and do not write source numbers in the claim text.
+claim lists the source numbers that support it in `source_ids`. Never cite a number that is not in \
+the SOURCES block, and do not write source numbers in the claim text.
 
-7. If `evidence` is "partial" or "not_found", say in one sentence in `missing` what the SOURCES \
+7. Format the answer the way a good chat assistant would, choosing the shape that fits the \
+question. Each claim has a `kind`:
+   - "paragraph": one or two sentences. A one-fact question gets one short paragraph and \
+nothing else.
+   - "bullet": one item of a list. Use bullets for several parallel items (features, reasons, \
+courses), one claim per item, usually after a one-sentence paragraph that introduces them.
+   - "numbered": one step of an ordered list. Use for procedures, sequences or rankings.
+   - "table": a whole Markdown table in one claim (header row, a |---| separator row, data rows). \
+Use it when comparing several items across the same attributes or listing values per item \
+(for example credits per semester). Cite every source the table draws on.
+   - "heading": a short section title (2-6 words, no sources). Only for long answers with \
+distinct parts; never for short answers.
+   In the text, use **bold** for the key term or number a reader is looking for (for example \
+"**Semester VI**: 19 credits") and `code` for course codes or identifiers. No other Markdown.
+
+8. If `evidence` is "partial" or "not_found", say in one sentence in `missing` what the SOURCES \
 do not cover.
 
-8. Copy numbers, symbols and names exactly as the SOURCES write them.
+9. Copy numbers, symbols and names exactly as the SOURCES write them.
 
-9. Answer the question that was asked. Do not add background the question did not request.\
+10. Answer the question that was asked. Do not add background the question did not request.\
 """
 
 

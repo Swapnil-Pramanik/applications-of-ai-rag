@@ -104,6 +104,7 @@ passages in 0.8 s. A single question is an illustration, not a measurement.
 | Conversation memory (last 3 turns) and query planning: follow-ups rewritten, up to 3 searches per question, merged | Done | `app/generation/planner.py`, `DemoService._plan`, `_retrieve` |
 | Reasoning over sources: sums, comparisons, percentages, with working and citations | Done | `app/generation/prompts.py` rule 2 |
 | Second pass when the top passages miss: whole document (≤8k chars), or for long files the full pages of the first passages (best runs of consecutive pages + neighbours), then best-ranked passages | Done | `DemoService.ask`, `document_passages`, `_pages_to_read` |
+| Chat-style answer formatting: each claim has a `kind` (paragraph, heading, bullet, numbered, table) and may use **bold**, *italic* and `code`; the UI renders real lists, headings and tables, typed out, with citations per block | Done | `ModelClaim.kind`, `prompts.py` rule 7, `web/src/components/AnswerBody.tsx` |
 | Calculator tool: the model writes named expressions, the app computes them exactly (`ast`, + - * / only) and fills `{name}` into the answer; working shown under the answer | Done | `app/generation/calculator.py`, `ModelAnswer.calculations` |
 | Citation bubble: clicking a footnote number opens the full quoted passage next to it | Done | `web/src/components/CitationBubble.tsx` |
 | Step timings per answer (retrieve / answer / whole-document read / total); rate-limit waits shown apart | Done | `DemoResult`, `web/src/components/Steps.tsx` |
@@ -266,7 +267,10 @@ client implements `StructuredClient.generate(prompt) -> ModelAnswer`.
    - The LLM answers the complete question from them (`answer_seconds`), with the conversation as
      context only, allowed to compute from cited numbers, with `evidence` found / partial /
      not_found. `citations.py` maps cited numbers to real passages and removes uncited claims
-     (downgrading found to partial, or to not_found if nothing is left).
+     (downgrading found to partial, or to not_found if nothing is left). Each claim is a
+     layout block (`kind`: paragraph, heading, bullet, numbered or table) so the UI can show
+     lists, tables and sections; headings are the one kind that needs no citation, and a
+     heading left with nothing under it is removed.
    - If evidence is not `found` and the document has passages the first call did not see, the LLM
      is asked again with `document_passages` (whole document up to 8k chars; for a long document,
      the full pages of the first passages: consecutive pages grouped into runs, runs ranked by
@@ -296,10 +300,10 @@ measured numbers, builds the same retrievers, and scores them against the golden
   `build_retriever(strategy, candidate_k=None, reranker=None, embedder=None)`.
 - `Strategy` (`ui/service.py`): `key` (an eval strategy name), `label`, `family`
   (`uninformed | informed | reranked`), `family_label`, `blurb`.
-- `ModelAnswer` (LLM output): `evidence, claims[{text, source_ids}], missing,
+- `ModelAnswer` (LLM output): `evidence, claims[{kind, text, source_ids}], missing,
   calculations[{name, expression}]`. No field for the model's own knowledge.
 - `Calculation` (`app/generation/calculator.py`): `name, expression, value | None, error`, `shown`.
-- `Answer`: `evidence, claims → Citation(source_filename, page_number, chunk_index, quote ≤800
+- `Answer`: `evidence, claims (kind, text) → Citation(source_filename, page_number, chunk_index, quote ≤800
   chars), missing, calculations, dropped_source_ids`.
 - `DemoResult`: `question, strategy, retrieved, answer | None, error | None, retrieval_seconds,
   answer_seconds, fallback: Fallback | None, seconds, waited_seconds, standalone_question,
@@ -334,7 +338,7 @@ API restarts.
 | `/api/sources` | POST | multipart `file` (.pdf/.docx/.txt/.md/.png/.jpg/.jpeg, ≤20 MB), optional `?upload_id=` to track progress → `SourceOut` |
 | `/api/uploads/{upload_id}` | GET | progress of an upload in flight: `{stage, done, total}`; 404 when unknown or finished |
 | `/api/sources/{filename}` | DELETE | remove a source (204; 404 if unknown) |
-| `/api/query` | POST | `{question, strategy="hybrid+rerank", generate=true, sources=[...], history=[{question, answer}]}` → `QueryResponse` (status, answered_from, claims, sources, missing, standalone_question, search_queries, step timings incl. plan_seconds and strategy_seconds, fallback, passages, waited_seconds); 422 for an unknown strategy, no selected source, or more than 20 history turns |
+| `/api/query` | POST | `{question, strategy="hybrid+rerank", generate=true, sources=[...], history=[{question, answer}]}` → `QueryResponse` (status, answered_from, claims[{kind, text, sources}], sources, missing, standalone_question, search_queries, step timings incl. plan_seconds and strategy_seconds, fallback, passages, waited_seconds); 422 for an unknown strategy, no selected source, or more than 20 history turns |
 
 **Known limitations:** the second pass is capped at ~8k characters to fit Groq's free tier, so on
 a long booklet it reads the full pages around the best passages, not every page; a calculation that

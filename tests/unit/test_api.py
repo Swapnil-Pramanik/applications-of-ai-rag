@@ -121,6 +121,8 @@ def test_answers_come_only_from_the_selected_source(client: TestClient) -> None:
     assert data["status"] == "found"
     assert {p["source_filename"] for p in data["passages"]} == {"notes.txt"}  # type: ignore[attr-defined]
     assert data["sources"][0]["title"] == "notes.txt"  # type: ignore[index]
+    # Each claim says how to lay it out (paragraph, bullet, numbered, table or heading).
+    assert data["claims"][0]["kind"] == "paragraph"  # type: ignore[index]
 
 
 def test_step_timings_are_reported(client: TestClient) -> None:

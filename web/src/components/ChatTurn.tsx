@@ -3,6 +3,7 @@
 import { ChevronRight, SearchX, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import AnswerBody, { weight, type Segment } from "@/components/AnswerBody";
 import CitationBubble from "@/components/CitationBubble";
 import CompareTable from "@/components/CompareTable";
 import CountUp from "@/components/CountUp";
@@ -26,13 +27,6 @@ export interface Turn {
   error?: string;
 }
 
-interface Segment {
-  text: string;
-  sources: number[];
-  heading?: string; // shown above this segment
-  muted?: boolean;
-}
-
 interface Reply {
   kind: "answer" | "not_found" | "error" | "info";
   lead?: string;
@@ -44,7 +38,7 @@ function replyFor(turn: Turn): Reply | null {
   if (turn.error) return { kind: "error", lead: "Something went wrong.", segments: [{ text: turn.error, sources: [] }] };
   const r = turn.result;
   if (!r) return null;
-  const claims: Segment[] = r.claims.map((c) => ({ text: c.text, sources: c.sources }));
+  const claims: Segment[] = r.claims.map((c) => ({ text: c.text, sources: c.sources, kind: c.kind }));
   if (r.status === "found") return { kind: "answer", segments: claims };
   if (r.status === "partial") {
     return {
@@ -176,7 +170,7 @@ export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animat
   const [cited, setCited] = useState<{ n: number; key: string; anchor: HTMLElement } | null>(null);
   const closeCitation = useCallback(() => setCited(null), []);
   const reply = replyFor(turn);
-  const total = reply ? reply.segments.reduce((n, s) => n + s.text.length, 0) : 0;
+  const total = reply ? reply.segments.reduce((n, s) => n + weight(s), 0) : 0;
   const { shown, done } = useTypewriter(total, animate && reply !== null);
   const running = !turn.result && !turn.error;
   const citation = cited ? turn.result?.sources.find((s) => s.number === cited.n) : undefined;
@@ -186,8 +180,6 @@ export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animat
     onGrow();
   }, [shown, done, onGrow]);
 
-  // Where each segment starts in the typed stream, so each shows its own slice.
-  const starts = (reply?.segments ?? []).map((_, i, all) => all.slice(0, i).reduce((n, seg) => n + seg.text.length, 0));
   const Icon = reply?.kind === "error" ? TriangleAlert : SearchX;
   const root = useRef<HTMLDivElement>(null);
   const evidence = useRef<HTMLDivElement>(null);
@@ -260,36 +252,27 @@ export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animat
                   {reply.lead}
                 </p>
               )}
-              <div className={reply.kind === "info" || reply.kind === "error" ? "text-muted" : "space-y-3"}>
-                {reply.segments.map((seg, i) => {
-                  const visible = Math.min(seg.text.length, Math.max(0, shown - starts[i]));
-                  if (visible === 0 && i > 0) return null;
-                  const complete = visible === seg.text.length;
-                  const typing = !done && !complete;
-                  return (
-                    <div key={i}>
-                      {seg.heading && (
-                        <p className="mt-4 mb-0.5 text-[11px] font-medium tracking-wider text-faint uppercase">{seg.heading}</p>
-                      )}
-                      <p className={`${typing ? "caret" : ""} ${seg.muted ? "text-muted" : ""}`}>
-                        {seg.text.slice(0, visible)}
-                        {complete &&
-                          seg.sources.map((n) => {
-                            const key = `${i}-${n}`;
-                            const open = cited?.key === key;
-                            return (
-                              <CitationChip
-                                key={n}
-                                n={n}
-                                open={open}
-                                onClick={(anchor) => setCited(open ? null : { n, key, anchor })}
-                              />
-                            );
-                          })}
-                      </p>
-                    </div>
-                  );
-                })}
+              <div className={reply.kind === "info" || reply.kind === "error" ? "text-muted" : ""}>
+                <AnswerBody
+                  segments={reply.segments}
+                  shown={shown}
+                  done={done}
+                  animate={animate}
+                  chips={(i, seg) =>
+                    seg.sources.map((n) => {
+                      const key = `${i}-${n}`;
+                      const open = cited?.key === key;
+                      return (
+                        <CitationChip
+                          key={n}
+                          n={n}
+                          open={open}
+                          onClick={(anchor) => setCited(open ? null : { n, key, anchor })}
+                        />
+                      );
+                    })
+                  }
+                />
               </div>
             </div>
           )}

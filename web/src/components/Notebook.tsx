@@ -222,7 +222,10 @@ export default function Notebook() {
       .map((t) => ({
         question: t.result!.standalone_question || t.question,
         answer:
-          t.result!.claims.map((c) => c.text).join(" ") ||
+          t.result!.claims
+          .filter((c) => c.kind !== "heading")
+          .map((c) => c.text)
+          .join(" ") ||
           `The document does not say this. ${t.result!.missing ?? ""}`.trim(),
       }));
     const strategyLabel = strategies.find((s) => s.key === strategy)?.label ?? strategy;
