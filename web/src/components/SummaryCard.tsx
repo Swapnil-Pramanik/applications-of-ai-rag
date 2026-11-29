@@ -19,7 +19,7 @@ export default function SummaryCard({ sources }: { sources: Source[] }) {
   const chevron = open === null ? "xl:rotate-180" : open ? "rotate-180" : "";
 
   return (
-    <div className="fade-up absolute top-16 right-4 z-20 w-[min(20rem,calc(100%-2rem))] rounded-2xl border border-line bg-bg/95 shadow-[0_8px_30px_rgba(0,0,0,0.08)] backdrop-blur">
+    <div className="inverse fade-up absolute top-16 right-4 z-20 w-[min(20rem,calc(100%-2rem))] rounded-2xl border border-line bg-bg/95 shadow-[0_8px_30px_rgba(0,0,0,0.18)] backdrop-blur">
       <button
         type="button"
         onClick={toggle}

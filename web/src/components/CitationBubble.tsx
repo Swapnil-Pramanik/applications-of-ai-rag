@@ -75,7 +75,7 @@ export default function CitationBubble({
       ref={bubble}
       role="dialog"
       aria-label={`Source ${citation.number}`}
-      className="fade-up fixed z-50 rounded-2xl border border-line bg-bg px-4 py-3 shadow-[0_8px_30px_rgba(0,0,0,0.12)]"
+      className="inverse fade-up fixed z-50 rounded-2xl border border-line bg-bg px-4 py-3 shadow-[0_8px_30px_rgba(0,0,0,0.12)]"
       style={{
         width: Math.min(
           WIDTH,

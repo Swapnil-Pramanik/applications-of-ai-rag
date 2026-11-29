@@ -98,7 +98,7 @@ passages in 0.8 s. A single question is an illustration, not a measurement.
 
 | Feature | Status | Where |
 |---|---|---|
-| Notebook UI: ChatGPT-style chat with typed replies, black-and-white design, collapsible Sources column, settings menu inside the message box, floating summary card, drop-anywhere upload, light + dark | Done | `web/` |
+| Notebook UI: ChatGPT-style chat with typed replies, black-and-white design, collapsible Sources column, settings menu inside the message box, floating summary card, drop-anywhere upload, light page with dark elements | Done | `web/` |
 | Three retrieval strategies in three categories (uninformed / informed / informed + reranked), per selection of sources | Done | `ui/service.py` `STRATEGIES`, `DemoService.retriever` |
 | Answers only from the document, each claim cited; no general-knowledge answers | Done | `app/generation/prompts.py`, `schema.py`, `citations.py` |
 | Conversation memory (last 3 turns) and query planning: follow-ups rewritten, up to 3 searches per question, merged | Done | `app/generation/planner.py`, `DemoService._plan`, `_retrieve` |
@@ -344,7 +344,7 @@ without ruling lines are not detected as tables (their text is still read, cell 
 
 ## Design system
 
-Chat-first and black-and-white only: white page (near-black in dark mode), greys, Inter, hairline
+Chat-first and black-and-white only: white page (always light) with dark elements (Sources column, message box, your questions, summary card, citation bubble), greys, Inter, hairline
 borders; status shown by icons, weight and labels, never colour. Two areas: the Sources column and
 the chat; settings open from a sliders icon inside the message box, and the source summary floats
 in a rounded card in the top-right corner. Replies are typed out client-side

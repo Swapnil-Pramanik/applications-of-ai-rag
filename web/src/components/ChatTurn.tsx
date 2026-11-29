@@ -141,7 +141,7 @@ export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animat
   return (
     <div className="space-y-6">
       <div className="flex flex-col items-end">
-        <div className="max-w-[85%] rounded-3xl bg-surface px-4 py-2.5 leading-relaxed whitespace-pre-wrap">{turn.question}</div>
+        <div className="inverse max-w-[85%] rounded-3xl bg-surface px-4 py-2.5 leading-relaxed whitespace-pre-wrap">{turn.question}</div>
       </div>
 
       <div className="flex gap-4">

@@ -1,8 +1,12 @@
 @import "tailwindcss";
 
 /* Black and white only. Status is shown with icons and weight, never colour, so the
-   semantic tokens (good/warn/bad, accent) are all shades of grey. Dark mode follows the OS. */
+   semantic tokens (good/warn/bad, accent) are all shades of grey.
+   Always light: the page is white, and a few elements (the Sources column, the message box
+   and its settings menu, your questions, the summary card and the citation bubble) are dark.
+   They use the same utilities; `.inverse` just redefines the tokens for everything inside it. */
 :root {
+  color-scheme: light;
   --bg: #ffffff;
   --surface: #f4f4f4;
   --ink: #0a0a0a;
@@ -16,19 +20,21 @@
   --bad: #0a0a0a;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0a0a0a;
-    --surface: #1a1a1a;
+@layer components {
+  .inverse {
+    color-scheme: dark;
+    --bg: #111111;
+    --surface: #1f1f1f;
     --ink: #f5f5f5;
     --muted: #a8a8a8;
-    --faint: #6a6a6a;
-    --line: #262626;
+    --faint: #767676;
+    --line: #2e2e2e;
     --accent: #f5f5f5;
-    --accent-soft: #262626;
+    --accent-soft: #2e2e2e;
     --good: #f5f5f5;
     --warn: #f5f5f5;
     --bad: #f5f5f5;
+    color: var(--ink);
   }
 }
 

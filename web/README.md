@@ -19,7 +19,7 @@ a slow Gemini call (up to ~45 s on the free tier) cannot hit a proxy timeout.
 | File | Responsibility |
 |---|---|
 | `src/app/layout.tsx` | Inter font, metadata, `suppressHydrationWarning` on `<html>` (extension attributes) |
-| `src/app/globals.css` | black-and-white tokens (light + dark), Tailwind v4 theme, `fade-up`, `caret` (typing cursor) and `shimmer` (thinking) |
+| `src/app/globals.css` | black-and-white tokens (always light, plus `.inverse` for the dark elements), Tailwind v4 theme, `fade-up`, `caret` (typing cursor) and `shimmer` (thinking) |
 | `src/app/page.tsx` | renders `Notebook` |
 | `src/lib/useTypewriter.ts` | reveals an answer character by character (~2.5 s max; instant with reduced motion). Presentational only: the API returns the full answer |
 | `src/lib/api.ts` | typed client: `getMeta`, `getSources`, `addSource` (XHR for byte progress + polls `/api/uploads/{id}`), `removeSource`, `ask`; types mirror `api/schemas.py` |
@@ -36,7 +36,7 @@ a slow Gemini call (up to ~45 s on the free tier) cannot hit a proxy timeout.
 
 ## Design
 
-Chat-first and **black and white only**: white (near-black in dark mode), greys, no accent colour.
+Chat-first and **black and white only**, always in light mode: a white page with dark elements (the Sources column, the message box and its settings menu, your questions, the summary card and the citation bubble), greys, no accent colour. The dark elements use the same utilities inside an `.inverse` wrapper, which redefines the colour tokens.
 Status is carried by icons and weight, not colour (the `good/warn/bad/accent` tokens are greys).
 Two areas only: Sources (left) is a side column, open at first load on desktop and collapsible from
 its header or the top bar (on phones it starts closed and slides over the chat), and the chat.

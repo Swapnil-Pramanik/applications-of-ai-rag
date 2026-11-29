@@ -47,7 +47,7 @@ function SidePanel({
   return (
     <aside
       aria-label={title}
-      className={`fixed top-0 bottom-0 left-0 z-30 w-72 overflow-hidden border-r border-line bg-bg transition-all duration-300 ease-out lg:relative lg:z-auto lg:shrink-0 ${state}`}
+      className={`inverse fixed top-0 bottom-0 left-0 z-30 w-72 overflow-hidden border-r border-line bg-bg transition-all duration-300 ease-out lg:relative lg:z-auto lg:shrink-0 ${state}`}
     >
       <div className="flex h-full w-72 flex-col">
         <div className="flex h-14 shrink-0 items-center justify-between px-4">
@@ -355,7 +355,7 @@ export default function Notebook() {
                 e.preventDefault();
                 run(question);
               }}
-              className="flex items-end gap-1 rounded-3xl border border-line bg-surface py-2 pr-2 pl-5 transition-colors focus-within:border-faint"
+              className="inverse flex items-end gap-1 rounded-3xl border border-line bg-surface py-2 pr-2 pl-5 transition-colors focus-within:border-faint shadow-[0_8px_30px_rgba(0,0,0,0.12)]"
             >
               <textarea
                 ref={textarea}
