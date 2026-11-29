@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight, SearchX, TriangleAlert } from "lucide-react";
+import { Plus, SearchX, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import AnswerBody, { weight, type Segment } from "@/components/AnswerBody";
@@ -10,7 +10,7 @@ import CountUp from "@/components/CountUp";
 import Evidence from "@/components/Evidence";
 import Steps from "@/components/Steps";
 import type { QueryResponse } from "@/lib/api";
-import { gsap, reducedMotion, useGSAP } from "@/lib/motion";
+import { drawIn, gsap, reducedMotion, scramble, stamp, useGSAP } from "@/lib/motion";
 import { useTypewriter } from "@/lib/useTypewriter";
 
 export interface Turn {
@@ -74,7 +74,7 @@ function Understood({ result, typed }: { result: QueryResponse; typed: string })
   const several = result.search_queries.length > 1;
   if (!rewritten && !several) return null;
   return (
-    <p className="text-xs text-muted">
+    <p className="text-xs leading-6 text-muted">
       {rewritten && (
         <>
           Understood as <span className="text-ink">&ldquo;{result.standalone_question}&rdquo;</span>
@@ -87,7 +87,7 @@ function Understood({ result, typed }: { result: QueryResponse; typed: string })
           {result.search_queries.map((q, i) => (
             <span key={q}>
               {i > 0 && " · "}
-              <span className="rounded-md bg-surface px-1.5 py-0.5">{q}</span>
+              <span className="border border-ink bg-card px-1.5 py-0.5 font-mono text-[11px]">{q}</span>
             </span>
           ))}
         </>
@@ -96,32 +96,36 @@ function Understood({ result, typed }: { result: QueryResponse; typed: string })
   );
 }
 
-/** The assistant's mark: pops in with the turn, and breathes while the answer is being found. */
+/**
+ * The assistant's mark: a black square that drops in with the turn, and turns a
+ * quarter at a time while the answer is being found, settling square when it is done.
+ */
 function Avatar({ thinking }: { thinking: boolean }) {
   const el = useRef<HTMLDivElement>(null);
   useGSAP(
     () => {
       if (reducedMotion()) return;
-      gsap.from(el.current, { scale: 0, rotate: -140, duration: 0.7, ease: "back.out(2.2)", delay: 0.15 });
+      gsap.from(el.current, { scale: 0, rotate: -90, duration: 0.7, ease: "back.out(2.2)", delay: 0.15 });
     },
     { scope: el },
   );
-  useGSAP(
-    () => {
-      if (!thinking || reducedMotion()) return;
-      const ring = el.current?.querySelector("[data-ring]") ?? null;
-      gsap.to(el.current, { scale: 1.1, duration: 0.7, ease: "sine.inOut", repeat: -1, yoyo: true, delay: 0.8 });
-      gsap.fromTo(ring, { scale: 1, opacity: 0.5 }, { scale: 1.9, opacity: 0, duration: 1.4, ease: "power2.out", repeat: -1 });
-    },
-    { scope: el, dependencies: [thinking], revertOnUpdate: true },
-  );
+  useEffect(() => {
+    if (!thinking || reducedMotion() || !el.current) return;
+    const node = el.current;
+    const spin = gsap.to(node, { rotate: "+=90", duration: 0.55, ease: "expo.inOut", repeat: -1, repeatDelay: 0.25, delay: 0.9 });
+    return () => {
+      spin.kill();
+      // Roll on to the next full turn so the mark ends upright, instead of snapping back.
+      const r = Number(gsap.getProperty(node, "rotate"));
+      gsap.to(node, { rotate: Math.ceil(r / 360) * 360, duration: 0.6, ease: "back.out(1.8)" });
+    };
+  }, [thinking]);
   return (
     <div
       ref={el}
-      className="relative grid h-7 w-7 shrink-0 place-items-center rounded-full border border-line bg-card text-[13px] font-semibold shadow-soft"
+      className="grid h-8 w-8 shrink-0 place-items-center bg-ink text-[14px] font-bold text-card"
       aria-hidden
     >
-      <span data-ring className="absolute inset-0 rounded-full border border-faint opacity-0" />
       G
     </div>
   );
@@ -132,7 +136,7 @@ function CitationChip({ n, open, onClick }: { n: number; open: boolean; onClick:
   const el = useRef<HTMLButtonElement>(null);
   useGSAP(() => {
     if (reducedMotion()) return;
-    gsap.from(el.current, { scale: 0, y: 4, duration: 0.5, ease: "back.out(3)", delay: 0.05 * (n % 5) });
+    gsap.from(el.current, { scale: 0, rotate: -45, duration: 0.5, ease: "back.out(3)", delay: 0.05 * (n % 5) });
   });
   return (
     <sup>
@@ -140,10 +144,9 @@ function CitationChip({ n, open, onClick }: { n: number; open: boolean; onClick:
         ref={el}
         type="button"
         onClick={(e) => onClick(e.currentTarget)}
-        onMouseEnter={() => !reducedMotion() && gsap.to(el.current, { scale: 1.2, duration: 0.25, ease: "back.out(3)" })}
-        onMouseLeave={() => !reducedMotion() && gsap.to(el.current, { scale: 1, duration: 0.25 })}
-        className={`ml-0.5 inline-block min-w-4 rounded-full border px-1 text-[10px] leading-4 font-semibold transition-colors ${
-          open ? "border-ink bg-ink text-card" : "border-line bg-card text-ink shadow-soft hover:border-faint"
+        data-press="0"
+        className={`ml-1 inline-block min-w-[1.25rem] border-2 border-ink px-1 font-mono text-[10px] leading-[14px] font-bold transition-colors ${
+          open ? "bg-ink text-card" : "bg-card text-ink"
         }`}
         aria-label={`Citation ${n}`}
         aria-expanded={open}
@@ -154,13 +157,35 @@ function CitationChip({ n, open, onClick }: { n: number; open: boolean; onClick:
   );
 }
 
+/** While the answer is found: a status line that resolves out of block characters, and a loader. */
 function Thinking({ turn }: { turn: Turn }) {
+  const root = useRef<HTMLDivElement>(null);
+  const text = `${turn.compare ? "Trying all three strategies" : `Searching with ${turn.strategyLabel.toLowerCase()}`} over ${
+    turn.sourceCount
+  } source${turn.sourceCount === 1 ? "" : "s"}${turn.generate ? " and writing an answer" : ""}`;
+  useGSAP(
+    () => {
+      scramble(root.current?.querySelector("[data-status]"), text, 1);
+      if (reducedMotion()) return;
+      gsap.fromTo(
+        "[data-cell]",
+        { backgroundColor: "rgba(10, 10, 10, 0)" },
+        { backgroundColor: "rgba(10, 10, 10, 1)", duration: 0.3, stagger: { each: 0.15, repeat: -1, yoyo: true }, ease: "power2.inOut" },
+      );
+    },
+    { scope: root },
+  );
   return (
-    <p className="shimmer pt-0.5 text-[15px]">
-      {turn.compare ? "Trying all three strategies" : `Searching with ${turn.strategyLabel.toLowerCase()}`} over{" "}
-      {turn.sourceCount} source{turn.sourceCount === 1 ? "" : "s"}
-      {turn.generate ? " and writing an answer…" : "…"}
-    </p>
+    <div ref={root} className="flex items-center gap-3 pt-1.5">
+      <span className="flex gap-1" aria-hidden>
+        {[0, 1, 2, 3].map((i) => (
+          <span key={i} data-cell className="h-3 w-3 border-2 border-ink" />
+        ))}
+      </span>
+      <span data-status className="font-mono text-[12.5px] text-muted">
+        {text}
+      </span>
+    </div>
   );
 }
 
@@ -190,7 +215,8 @@ export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animat
   useGSAP(
     () => {
       if (reducedMotion()) return;
-      gsap.from("[data-question]", { x: 36, opacity: 0, scale: 0.94, duration: 0.6, ease: "back.out(1.7)", transformOrigin: "right center" });
+      gsap.from("[data-question-wrap]", { x: 60, opacity: 0, duration: 0.7, ease: "expo.out" });
+      stamp(root.current?.querySelector("[data-question]") ?? null, 4, { delay: 0.1 });
       gsap.from("[data-thinking]", { y: 8, opacity: 0, duration: 0.5, delay: 0.3 });
     },
     { scope: root },
@@ -199,7 +225,8 @@ export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animat
   useGSAP(
     () => {
       if (!hasReply || !animate || reducedMotion()) return;
-      gsap.from("[data-reply]", { y: 10, opacity: 0, duration: 0.5 });
+      gsap.from("[data-reply]", { y: 12, opacity: 0, duration: 0.6 });
+      drawIn(root.current?.querySelector("[data-lead-icon]"));
     },
     { scope: root, dependencies: [hasReply] },
   );
@@ -208,28 +235,40 @@ export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animat
     () => {
       if (!finished || !animate || reducedMotion()) return;
       const tl = gsap.timeline();
-      tl.from("[data-calc]", { y: 14, opacity: 0, scale: 0.98, duration: 0.55, ease: "back.out(1.5)" });
-      tl.from("[data-calc-row]", { x: -12, opacity: 0, stagger: 0.08, duration: 0.4 }, "-=0.3");
-      tl.from("[data-after] > *", { y: 10, opacity: 0, stagger: 0.07, duration: 0.45 }, "-=0.2");
+      const calc = root.current?.querySelector("[data-calc]");
+      if (calc) tl.add(() => stamp(calc, 4));
+      tl.from("[data-calc-row]", { x: -16, opacity: 0, stagger: 0.08, duration: 0.5 }, calc ? 0.2 : 0);
+      tl.from("[data-after] > *", { y: 12, opacity: 0, stagger: 0.07, duration: 0.55 }, "-=0.3");
     },
     { scope: root, dependencies: [finished] },
+  );
+  // The passages toggle's plus turns into a cross.
+  useGSAP(
+    () => {
+      const sign = root.current?.querySelector("[data-plus]");
+      if (!sign) return;
+      if (reducedMotion()) gsap.set(sign, { rotate: showEvidence ? 45 : 0 });
+      else gsap.to(sign, { rotate: showEvidence ? 45 : 0, duration: 0.45, ease: "back.out(2.5)" });
+    },
+    { dependencies: [showEvidence, finished] },
   );
   // The retrieved passages unfold.
   useGSAP(
     () => {
       if (!showEvidence || !evidence.current || reducedMotion()) return;
-      gsap.from(evidence.current, { height: 0, opacity: 0, duration: 0.45, ease: "power3.out", clearProps: "height" });
-      gsap.from(evidence.current.querySelectorAll("li, button"), { y: 8, opacity: 0, stagger: 0.03, duration: 0.35, delay: 0.1 });
+      gsap.from(evidence.current, { height: 0, opacity: 0, duration: 0.55, ease: "expo.out", clearProps: "height" });
+      gsap.from(evidence.current.querySelectorAll("[data-passage]"), { x: -14, opacity: 0, stagger: 0.04, duration: 0.45, delay: 0.1 });
     },
     { dependencies: [showEvidence] },
   );
 
   return (
     <div ref={root} className="space-y-6">
-      <div className="flex flex-col items-end">
+      <div data-question-wrap className="flex flex-col items-end">
+        <span className="label mb-1.5 text-faint">You</span>
         <div
           data-question
-          className="max-w-[85%] rounded-3xl rounded-br-lg border border-line/70 bg-surface px-4 py-2.5 leading-relaxed whitespace-pre-wrap"
+          className="brut max-w-[85%] border-2 border-ink bg-card px-4 py-2.5 leading-relaxed whitespace-pre-wrap"
         >
           {turn.question}
         </div>
@@ -247,9 +286,11 @@ export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animat
           {reply && (
             <div data-reply className="text-[15.5px] leading-7">
               {(reply.kind === "not_found" || reply.kind === "error") && (
-                <p className="mb-1 flex items-center gap-2 font-semibold">
-                  <Icon size={15} />
-                  {reply.lead}
+                <p className="mb-2 inline-flex items-center gap-2 border-2 border-ink bg-card px-2.5 py-1 font-bold uppercase">
+                  <span data-lead-icon className="inline-flex">
+                    <Icon size={15} strokeWidth={2.5} />
+                  </span>
+                  <span className="text-[13px]">{reply.lead}</span>
                 </p>
               )}
               <div className={reply.kind === "info" || reply.kind === "error" ? "text-muted" : ""}>
@@ -278,17 +319,17 @@ export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animat
           )}
 
           {turn.result && done && turn.result.calculations.length > 0 && (
-            <div data-calc className="mt-4 rounded-2xl border border-line bg-card px-4 py-3 shadow-soft">
-              <p className="text-[11px] font-medium tracking-wider text-faint uppercase">Calculator</p>
-              <ul className="mt-1.5 space-y-1 font-mono text-[12.5px] leading-relaxed">
+            <div data-calc className="brut mt-5 border-2 border-ink bg-card">
+              <p className="label border-b-2 border-ink px-4 py-1.5">Calculator</p>
+              <ul className="space-y-1 px-4 pt-2.5 font-mono text-[12.5px] leading-relaxed">
                 {turn.result.calculations.map((c) => (
                   <li key={c.name} data-calc-row className="break-words">
                     <span className="text-muted">{c.name.replace(/_/g, " ")}</span> = {c.expression}{" "}
-                    = <CountUp value={String(c.value)} duration={animate ? 1.1 : 0} className="font-semibold text-ink" />
+                    = <CountUp value={String(c.value)} duration={animate ? 1.1 : 0} className="bg-ink px-1 font-bold text-card" />
                   </li>
                 ))}
               </ul>
-              <p className="mt-1.5 text-[11px] text-faint">
+              <p className="px-4 pt-1.5 pb-2.5 text-[11px] text-faint">
                 The model wrote these expressions from your document; the app computed them exactly.
               </p>
             </div>
@@ -299,7 +340,7 @@ export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animat
           )}
 
           {turn.result && done && (
-            <div data-after className="mt-4 space-y-2">
+            <div data-after className="mt-5 space-y-2.5">
               {turn.result.answered_from === "document" && (
                 <p className="text-xs text-muted">
                   The top passages from {turn.result.strategy_label} did not answer this, so the answer was found by
@@ -316,11 +357,12 @@ export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animat
               )}
               <button
                 type="button"
+                data-press="0"
                 onClick={() => setShowEvidence(!showEvidence)}
-                className="flex items-center gap-1 text-xs text-muted hover:text-ink"
+                className={`label flex items-center gap-2 border-2 border-ink px-2.5 py-1 ${showEvidence ? "bg-ink text-card" : "bg-card"}`}
                 aria-expanded={showEvidence}
               >
-                <ChevronRight size={14} className={`transition-transform ${showEvidence ? "rotate-90" : ""}`} />
+                <Plus data-plus size={13} strokeWidth={3} />
                 Retrieved passages
               </button>
               {showEvidence && (

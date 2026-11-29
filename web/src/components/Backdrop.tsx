@@ -5,8 +5,9 @@ import { useRef } from "react";
 import { gsap, reducedMotion, useGSAP } from "@/lib/motion";
 
 /**
- * The quiet light-mode backdrop behind the chat: a faint dot grid and three very soft
- * grey glows that drift slowly, so the white page never feels flat. Purely decorative.
+ * The backdrop behind the chat: graph paper and a few outlined shapes (a square, a
+ * circle, a cross) that drift and turn slowly and lean away from the pointer.
+ * Purely decorative and very faint, so it never competes with the answer.
  */
 export default function Backdrop() {
   const root = useRef<HTMLDivElement>(null);
@@ -14,30 +15,41 @@ export default function Backdrop() {
   useGSAP(
     () => {
       if (reducedMotion()) return;
-      gsap.from(root.current, { opacity: 0, duration: 1.6, ease: "power1.out" });
-      gsap.utils.toArray<HTMLElement>("[data-glow]").forEach((glow, i) => {
-        const drift = () =>
-          gsap.to(glow, {
-            x: gsap.utils.random(-120, 120),
-            y: gsap.utils.random(-80, 80),
-            scale: gsap.utils.random(0.85, 1.25),
-            duration: gsap.utils.random(9, 14),
-            ease: "sine.inOut",
-            delay: i * 0.6,
-            onComplete: drift,
-          });
-        drift();
+      gsap.from(root.current, { opacity: 0, duration: 1.4, ease: "power1.out" });
+      const shapes = gsap.utils.toArray<HTMLElement>("[data-shape]");
+      shapes.forEach((shape, i) => {
+        gsap.to(shape, { rotate: i % 2 ? -360 : 360, duration: 60 + i * 15, ease: "none", repeat: -1 });
+        gsap.to(shape, { yPercent: 18, duration: 7 + i * 2, ease: "sine.inOut", repeat: -1, yoyo: true });
       });
+      // Parallax: each shape leans away from the pointer by a different amount.
+      const movers = shapes.map((shape, i) => ({
+        x: gsap.quickTo(shape, "x", { duration: 1.2, ease: "power3.out" }),
+        y: gsap.quickTo(shape, "y", { duration: 1.2, ease: "power3.out" }),
+        k: 14 + i * 10,
+      }));
+      const onMove = (e: PointerEvent) => {
+        const dx = e.clientX / window.innerWidth - 0.5;
+        const dy = e.clientY / window.innerHeight - 0.5;
+        movers.forEach((m) => {
+          m.x(-dx * m.k);
+          m.y(-dy * m.k);
+        });
+      };
+      window.addEventListener("pointermove", onMove);
+      return () => window.removeEventListener("pointermove", onMove);
     },
     { scope: root },
   );
 
   return (
     <div ref={root} aria-hidden className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
-      <div className="dot-grid absolute inset-0" />
-      <div data-glow className="absolute -top-24 left-[12%] h-80 w-80 rounded-full bg-zinc-200/45 blur-3xl" />
-      <div data-glow className="absolute top-1/3 right-[8%] h-96 w-96 rounded-full bg-neutral-200/35 blur-3xl" />
-      <div data-glow className="absolute bottom-0 left-1/3 h-72 w-72 rounded-full bg-zinc-300/20 blur-3xl" />
+      <div className="grid-paper absolute inset-0" />
+      <div data-shape className="absolute top-[14%] left-[7%] h-24 w-24 border-2 border-ink/10" />
+      <div data-shape className="absolute top-[42%] right-[6%] h-40 w-40 rounded-full border-2 border-ink/10" />
+      <div data-shape className="absolute bottom-[16%] left-[22%] h-16 w-16">
+        <span className="absolute top-1/2 left-0 h-0.5 w-full -translate-y-1/2 bg-ink/10" />
+        <span className="absolute top-0 left-1/2 h-full w-0.5 -translate-x-1/2 bg-ink/10" />
+      </div>
     </div>
   );
 }

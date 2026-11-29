@@ -1,26 +1,24 @@
 @import "tailwindcss";
 
-/* Light mode, black and white only. Status is shown with icons and weight, never colour,
-   so the semantic tokens (good/warn/bad, accent) are greys too.
-   Light-mode rules followed here: an off-white page with pure-white surfaces lifted by soft
-   shadows (elevation by shadow, never by darkness), hairline borders, near-black (not pure
-   black) text, and greys dark enough to keep WCAG AA contrast on white. */
+/* Brutalist light mode, black and white only. Structure is drawn with thick black borders
+   and hard offset shadows (no blur, no radius), type is a heavy grotesk with monospace
+   labels, and status is shown with icons, weight and inversion, never colour.
+   Large areas stay light (white surfaces on a light grey page); black is used for borders,
+   shadows, text and small solid controls only. Greys keep WCAG AA contrast on white. */
 :root {
   color-scheme: light;
-  --bg: #fafafa; /* the page */
+  --bg: #ededed; /* the page */
   --card: #ffffff; /* raised surfaces: sidebar, composer, cards, popovers */
-  --surface: #f2f2f3; /* quiet fills: your questions, hovers, chips */
-  --ink: #18181b;
-  --muted: #52525b;
-  --faint: #8e8e96;
-  --line: #e7e7ea;
-  --accent: #18181b;
-  --accent-soft: #ececee;
-  --good: #18181b;
-  --warn: #18181b;
-  --bad: #18181b;
-  --shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.04), 0 1px 3px rgba(24, 24, 27, 0.06);
-  --shadow-lg: 0 2px 6px rgba(24, 24, 27, 0.04), 0 12px 32px -6px rgba(24, 24, 27, 0.12);
+  --surface: #e4e4e4; /* quiet fills: code, hovers */
+  --ink: #0a0a0a; /* text, borders and hard shadows (rgb 10 10 10, see lib/motion.ts) */
+  --muted: #3d3d3d;
+  --faint: #636363;
+  --line: #0a0a0a;
+  --accent: #0a0a0a;
+  --accent-soft: #e4e4e4;
+  --good: #0a0a0a;
+  --warn: #0a0a0a;
+  --bad: #0a0a0a;
 }
 
 @theme inline {
@@ -36,9 +34,8 @@
   --color-good: var(--good);
   --color-warn: var(--warn);
   --color-bad: var(--bad);
-  --font-sans: var(--font-inter);
-  --shadow-soft: var(--shadow-sm);
-  --shadow-float: var(--shadow-lg);
+  --font-sans: var(--font-grotesk);
+  --font-mono: var(--font-jetbrains);
 }
 
 body {
@@ -47,30 +44,47 @@ body {
 }
 
 ::selection {
-  background: var(--accent-soft);
+  background: var(--ink);
+  color: var(--card);
+}
+
+/* A hard outline for keyboard focus; controls that draw their own focus opt out with
+   `outline-none` (these rules are unlayered, so they would otherwise beat utilities). */
+:focus-visible:not(.outline-none) {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+
+/* Square, black scrollbars. */
+* { scrollbar-width: thin; scrollbar-color: var(--ink) transparent; }
+
+/* Hard shadows. Plain classes (not Tailwind shadow utilities, which stack several
+   shadows) so the computed value is one shadow that GSAP can tween (usePress, stamp). */
+.brut-sm { box-shadow: 2px 2px 0 0 var(--ink); }
+.brut { box-shadow: 4px 4px 0 0 var(--ink); }
+.brut-lg { box-shadow: 6px 6px 0 0 var(--ink); }
+
+/* Small monospace caps: labels, tags, metadata (always 11 px). */
+.label {
+  font-family: var(--font-jetbrains);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 @keyframes blink { 50% { opacity: 0; } }
 .caret::after {
   content: "";
   display: inline-block;
-  width: 0.5em;
+  width: 0.55em;
   height: 1.05em;
   margin-left: 2px;
   vertical-align: -0.15em;
   background: currentColor;
   animation: blink 1s steps(1) infinite;
 }
-
-@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
-.shimmer {
-  background: linear-gradient(90deg, var(--faint) 0%, var(--ink) 50%, var(--faint) 100%);
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: shimmer 2s linear infinite;
-}
+.blink { animation: blink 1.1s steps(1) infinite; }
 
 @keyframes fade-up {
   from { opacity: 0; transform: translateY(4px); }
@@ -82,14 +96,22 @@ body {
    animation; lib/motion.ts reveals them at once when the reader prefers reduced motion. */
 [data-intro] { visibility: hidden; }
 
-/* A faint dot grid behind the chat, fading out towards the edges. */
-.dot-grid {
-  background-image: radial-gradient(circle, rgba(24, 24, 27, 0.09) 1px, transparent 1px);
-  background-size: 22px 22px;
-  mask-image: radial-gradient(ellipse 70% 60% at 50% 35%, #000 20%, transparent 75%);
+/* Graph paper behind the chat, fading out towards the edges. */
+.grid-paper {
+  background-image:
+    linear-gradient(to right, rgba(10, 10, 10, 0.07) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(10, 10, 10, 0.07) 1px, transparent 1px);
+  background-size: 40px 40px;
+  mask-image: radial-gradient(ellipse 80% 70% at 50% 30%, #000 30%, transparent 85%);
+}
+
+/* Diagonal stripes for a filling progress bar (GSAP slides them). */
+.stripes {
+  background-image: repeating-linear-gradient(-45deg, var(--ink) 0 6px, #4a4a4a 6px 12px);
+  background-size: 17px 17px;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fade-up, .shimmer, .caret::after { animation: none; }
+  .fade-up, .blink, .caret::after { animation: none; }
   * { transition: none !important; }
 }

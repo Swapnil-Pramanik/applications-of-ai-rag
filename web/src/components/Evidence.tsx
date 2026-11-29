@@ -17,32 +17,36 @@ export default function Evidence({ result }: { result: QueryResponse }) {
         : "cross-encoder relevance score";
 
   return (
-    <div className="space-y-1">
-      <p className="pb-1 text-xs text-faint">
+    <div>
+      <p className="pb-2 font-mono text-[11px] text-faint">
         Top passages from {result.strategy_label} · score = {scoreNote}
         {result.answered_from === "document" && ". They did not answer, so the whole document was read."}
       </p>
+      <div className="border-2 border-ink bg-card">
       {passages.map((p) => (
-        <div key={p.rank}>
+        <div key={p.rank} data-passage className="border-t border-ink/20 first:border-t-0">
           <button
             type="button"
             onClick={() => setOpen(open === p.rank ? null : p.rank)}
-            className="group grid w-full grid-cols-[1.25rem_1fr_auto] items-center gap-x-3 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-surface"
+            className={`group grid w-full grid-cols-[1.5rem_1fr_auto] items-center gap-x-3 px-3 py-2 text-left text-sm transition-colors ${
+              open === p.rank ? "bg-ink text-card" : "hover:bg-surface"
+            }`}
             aria-expanded={open === p.rank}
           >
-            <span className="text-xs text-faint tabular-nums">{p.rank}</span>
-            <span className="min-w-0 truncate text-muted group-hover:text-ink">
-              {p.title} <span className="text-faint">· p. {p.page_number}</span>
+            <span className="font-mono text-xs font-bold tabular-nums">{String(p.rank).padStart(2, "0")}</span>
+            <span className="min-w-0 truncate">
+              {p.title} <span className="font-mono text-xs opacity-70">· p. {p.page_number}</span>
             </span>
-            <span className="text-xs tabular-nums">{p.score.toFixed(2)}</span>
+            <span className="font-mono text-xs tabular-nums">{p.score.toFixed(2)}</span>
           </button>
           {open === p.rank && (
-            <p className="fade-up mx-2 mb-2 border-l border-line pl-3 text-sm leading-relaxed whitespace-pre-line text-muted">
+            <p className="fade-up mx-3 my-2.5 border-l-4 border-ink pl-3 text-sm leading-relaxed whitespace-pre-line text-muted">
               {p.text}
             </p>
           )}
         </div>
       ))}
+      </div>
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { ArrowUp, PanelLeft, SquarePen, Upload } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import Backdrop from "@/components/Backdrop";
+import Marquee from "@/components/Marquee";
 import ChatTurn, { type Turn } from "@/components/ChatTurn";
 import SettingsMenu from "@/components/SettingsMenu";
 import SourcesPanel from "@/components/SourcesPanel";
@@ -20,10 +21,19 @@ import {
   type Meta,
   type Source,
 } from "@/lib/api";
-import { exit, gsap, reducedMotion, revealIntro, useGSAP } from "@/lib/motion";
+import { exit, gsap, reducedMotion, revealIntro, shadow, usePress, useGSAP } from "@/lib/motion";
 
 const ACCEPT = ".pdf,.docx,.txt,.md,.png,.jpg,.jpeg";
 const DESKTOP = "(min-width: 1024px)";
+const TICKER = [
+  "Answers only from your documents",
+  "Uninformed · BM25",
+  "Informed · dense",
+  "Informed + reranked · hybrid",
+  "Every claim cited",
+  "Whole-document second pass",
+  "Arithmetic by a calculator, not the model",
+];
 
 /**
  * A side column. `open === null` means "not toggled yet": open on desktop, closed on
@@ -50,22 +60,23 @@ function SidePanel({
   return (
     <aside
       aria-label={title}
-      className={`fixed top-0 bottom-0 left-0 z-30 w-72 overflow-hidden border-r border-line bg-card shadow-soft transition-all duration-300 ease-out lg:relative lg:z-auto lg:shrink-0 ${state}`}
+      className={`fixed top-0 bottom-0 left-0 z-30 w-72 overflow-hidden border-r-2 border-ink bg-card transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] lg:relative lg:z-auto lg:shrink-0 ${state}`}
     >
       <div data-intro data-intro-side className="flex h-full w-72 flex-col">
-        <div className="flex h-14 shrink-0 items-center justify-between px-4">
-          <h2 className="text-sm font-semibold">{title}</h2>
+        <div className="flex h-14 shrink-0 items-center justify-between border-b-2 border-ink px-4">
+          <h2 className="label">{title}</h2>
           <button
             type="button"
+            data-press="0"
             onClick={onToggle}
-            className="rounded-lg p-1.5 text-muted hover:bg-surface hover:text-ink"
+            className="grid h-8 w-8 place-items-center border-2 border-ink bg-card"
             aria-label={`Collapse ${title}`}
             title={`Collapse ${title}`}
           >
             <PanelLeft size={17} />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-6">{children}</div>
       </div>
     </aside>
   );
@@ -100,22 +111,43 @@ export default function Notebook() {
       if (reducedMotion()) return revealIntro(root.current);
       gsap.set("[data-intro-side], [data-intro-head], [data-intro-composer]", { visibility: "visible" });
       gsap
-        .timeline({ defaults: { ease: "power3.out" } })
-        .from("[data-intro-side]", { x: -28, opacity: 0, duration: 0.7 })
-        .from("[data-intro-head]", { y: -14, opacity: 0, duration: 0.5 }, 0.1)
-        .from("[data-intro-composer]", { y: 40, opacity: 0, scale: 0.97, duration: 0.9, ease: "back.out(1.6)" }, 0.2);
+        .timeline({ defaults: { ease: "expo.out" } })
+        .from("[data-intro-side]", { xPercent: -100, duration: 0.9 })
+        .from("[data-intro-head] > *", { y: -40, opacity: 0, duration: 0.7, stagger: 0.08 }, 0.1)
+        .from("[data-intro-composer]", { y: 60, opacity: 0, duration: 0.9 }, 0.2)
+        // The message box lands: it starts flat on the page and its hard shadow rises.
+        .from("[data-composer-form]", { x: 6, y: 6, boxShadow: shadow(0), duration: 0.6, ease: "back.out(2.5)" }, 0.75);
     },
     { scope: root },
   );
+
+  usePress();
 
   // The drop area leans in while a file is dragged over the page.
   useGSAP(
     () => {
       if (!dropzone.current || reducedMotion()) return;
-      gsap.to(dropzone.current, { scale: dragging ? 1.03 : 1, duration: 0.4, ease: dragging ? "back.out(2)" : "power2.out" });
+      gsap.to(dropzone.current, {
+        scale: dragging ? 1.03 : 1,
+        rotate: dragging ? -1 : 0,
+        duration: 0.45,
+        ease: dragging ? "back.out(2.5)" : "power3.out",
+      });
     },
     { dependencies: [dragging] },
   );
+
+  // Focus lifts the message box off the page; blur sets it back down.
+  function focusComposer(on: boolean) {
+    if (reducedMotion()) return;
+    gsap.to("[data-composer-form]", {
+      x: on ? -3 : 0,
+      y: on ? -3 : 0,
+      boxShadow: shadow(on ? 9 : 6),
+      duration: 0.45,
+      ease: on ? "expo.out" : "power3.out",
+    });
+  }
 
   function animateSend() {
     const button = sendButton.current;
@@ -123,11 +155,9 @@ export default function Notebook() {
     if (!button || !arrow || reducedMotion()) return;
     gsap
       .timeline()
-      .to(button, { scale: 0.86, duration: 0.1, ease: "power2.in" })
-      .to(arrow, { y: -22, opacity: 0, duration: 0.18, ease: "power2.in" }, 0)
-      .set(arrow, { y: 22 })
-      .to(button, { scale: 1, duration: 0.5, ease: "elastic.out(1.1, 0.45)" })
-      .to(arrow, { y: 0, opacity: 1, duration: 0.4, ease: "back.out(2.4)" }, "<");
+      .to(arrow, { y: -26, duration: 0.2, ease: "power3.in" })
+      .set(arrow, { y: 26 })
+      .to(arrow, { y: 0, duration: 0.5, ease: "expo.out" });
   }
 
   // Initial load: the API's in-memory notebook may already hold sources.
@@ -308,73 +338,82 @@ export default function Notebook() {
       <div className="relative isolate flex min-w-0 flex-1 flex-col">
         <Backdrop />
         <SummaryCard sources={selectedSources} fold={turns.length > 0} />
-        <header data-intro data-intro-head className="flex h-14 shrink-0 items-center justify-between px-3">
-          <div className="flex items-center gap-1">
+        <header
+          data-intro
+          data-intro-head
+          className="flex h-14 shrink-0 items-center justify-between border-b-2 border-ink bg-card px-3"
+        >
+          <div className="flex items-center gap-2">
             <button
               type="button"
+              data-press="0"
               onClick={toggle(sourcesOpen, setSourcesOpen)}
-              className={`rounded-lg p-2 text-muted hover:bg-surface hover:text-ink ${sourcesOpen === null ? "lg:hidden" : sourcesOpen ? "hidden" : ""}`}
+              className={`grid h-9 w-9 place-items-center border-2 border-ink bg-card ${sourcesOpen === null ? "lg:hidden" : sourcesOpen ? "hidden" : ""}`}
               aria-label="Show sources"
               title="Show sources"
             >
               <PanelLeft size={17} />
             </button>
-            <span className="flex items-center gap-2 px-1 text-[15px] font-semibold tracking-tight">
-              <span className="grid h-6 w-6 place-items-center rounded-lg border border-line bg-card text-[12px] shadow-soft">
-                G
-              </span>
+            <span className="flex items-center gap-2.5 px-1 text-[15px] font-bold tracking-tight uppercase">
+              <span className="grid h-7 w-7 place-items-center bg-ink text-[14px] text-card">G</span>
               Grounded Notebook
             </span>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-2">
             {turns.length > 0 && (
               <button
                 type="button"
-                onClick={() => exit(conversation.current, { opacity: 0, y: -16, filter: "blur(4px)" }, () => setTurns([]))}
-                className="rounded-lg p-2 text-muted hover:bg-surface hover:text-ink"
+                data-press="2"
+                onClick={() => exit(conversation.current, { opacity: 0, x: 40, duration: 0.35 }, () => setTurns([]))}
+                className="brut-sm flex h-9 items-center gap-2 border-2 border-ink bg-card px-3"
                 aria-label="New chat"
                 title="New chat"
               >
-                <SquarePen size={17} />
+                <SquarePen size={15} />
+                <span className="label hidden sm:inline">New chat</span>
               </button>
             )}
           </div>
         </header>
 
         <main ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
+          {turns.length === 0 && <Marquee items={TICKER} />}
           <div className="mx-auto max-w-3xl px-5 pt-6 pb-10">
-            {loadError && <p className="mb-8 text-sm">{loadError}</p>}
+            {loadError && <p className="brut mb-8 border-2 border-ink bg-card px-3 py-2 font-mono text-sm">{loadError}</p>}
 
             {sources.length === 0 ? (
-              <Welcome key="empty" title="Ask your documents" className="pt-10 text-center sm:pt-20">
-                <p data-intro className="mx-auto mt-3 max-w-md text-muted">
+              <Welcome key="empty" eyebrow="[01] Add a source" title="Ask your documents" className="pt-10 sm:pt-16">
+                <p data-intro className="mt-5 max-w-lg text-[16px] leading-relaxed text-muted">
                   Add files and ask. Pick an uninformed, informed or reranked retrieval strategy and compare how fast
                   each one gets to the answer. Every answer comes from your files, with citations.
                 </p>
-                <div data-intro className="mx-auto mt-10 w-full max-w-md">
+                <div data-intro className="mt-10 w-full max-w-lg">
                   {upload ? (
                     <UploadProgress upload={upload} />
                   ) : (
                     <button
                       ref={dropzone}
                       type="button"
+                      data-press="6"
                       onClick={() => fileInput.current?.click()}
-                      className={`flex w-full flex-col items-center gap-3 rounded-3xl border border-dashed bg-card/80 px-6 py-12 shadow-soft backdrop-blur transition-[border-color,box-shadow] hover:shadow-float ${
-                        dragging ? "border-ink shadow-float" : "border-faint/60 hover:border-faint"
+                      className={`brut-lg flex w-full flex-col items-center gap-3 border-2 border-dashed border-ink px-6 py-12 ${
+                        dragging ? "bg-surface" : "bg-card"
                       }`}
                     >
-                      <span data-bob className="grid h-11 w-11 place-items-center rounded-full border border-line bg-card shadow-soft">
-                        <Upload size={19} className={dragging ? "text-ink" : "text-muted"} />
+                      <span data-bob data-draw className="grid h-12 w-12 place-items-center border-2 border-ink bg-card">
+                        <Upload size={20} strokeWidth={2.25} />
                       </span>
-                      <span className="font-medium">{dragging ? "Drop to add it" : "Choose a file or drag it here"}</span>
-                      <span className="text-xs text-faint">
+                      <span className="text-[17px] font-bold uppercase">
+                        {dragging ? "Drop to add it" : "Choose a file or drag it here"}
+                      </span>
+                      <span className="font-mono text-[11px] text-faint">
                         PDF, Word, TXT, Markdown or a photo of a page · up to {meta?.max_upload_mb ?? 20} MB
                       </span>
                     </button>
                   )}
                   {uploadError && (
-                    <p className="mt-3 rounded-xl border border-line px-3 py-2 text-left text-sm text-muted">
-                      <span className="font-medium text-ink">Couldn&apos;t add the file.</span> {uploadError}
+                    <p className="brut mt-4 border-2 border-ink bg-card px-3 py-2 text-left text-sm text-muted">
+                      <span className="font-bold text-ink uppercase">Couldn&apos;t add the file.</span> {uploadError}
                     </p>
                   )}
                 </div>
@@ -383,10 +422,12 @@ export default function Notebook() {
               <Welcome
                 // A new key per heading: SplitText rewrites the heading, so it must remount to change.
                 key={selectedSources.length === 0 ? "select" : "ready"}
+                eyebrow={selectedSources.length === 0 ? "[02] Pick a source" : "[03] Ask"}
                 title={selectedSources.length === 0 ? "Select a source to begin" : "What would you like to know?"}
-                className="pt-10 text-center sm:pt-16"
+                // Room on the right for the summary card, which is open from 1280 px up.
+                className="pt-10 sm:pt-16 xl:pr-44"
               >
-                <p data-intro className="mt-2 text-center text-sm text-faint">
+                <p data-intro className="mt-5 font-mono text-[12.5px] text-faint">
                   {selectedSources.length === 0
                     ? "Tick a file in Sources"
                     : `Ask anything about ${selectedSources.map((s) => s.filename).join(", ")}`}
@@ -403,7 +444,7 @@ export default function Notebook() {
         </main>
 
         <footer className="relative shrink-0 px-4 pt-1 pb-3">
-          {/* Soft fade so the conversation scrolls away under the composer instead of being cut. */}
+          {/* Fade so the conversation scrolls away under the composer instead of being cut. */}
           <div aria-hidden className="pointer-events-none absolute inset-x-0 -top-8 h-8 bg-gradient-to-t from-bg to-transparent" />
           <div data-intro data-intro-composer className="mx-auto max-w-3xl">
             <form
@@ -411,7 +452,10 @@ export default function Notebook() {
                 e.preventDefault();
                 run(question);
               }}
-              className="flex items-end gap-1 rounded-3xl border border-line bg-card py-2 pr-2 pl-5 shadow-float transition-[border-color,box-shadow] duration-300 focus-within:border-faint focus-within:shadow-[0_0_0_4px_var(--accent-soft),var(--shadow-lg)]"
+              data-composer-form
+              onFocus={() => focusComposer(true)}
+              onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && focusComposer(false)}
+              className="brut-lg flex items-end gap-2 border-2 border-ink bg-card py-2 pr-2 pl-4"
             >
               <textarea
                 ref={textarea}
@@ -436,7 +480,7 @@ export default function Notebook() {
                       ? "Select a source first"
                       : "Ask anything about your sources"
                 }
-                className="max-h-[200px] min-w-0 flex-1 resize-none bg-transparent py-1.5 leading-6 outline-none placeholder:text-faint"
+                className="max-h-[200px] min-w-0 flex-1 resize-none bg-transparent py-2 text-[15.5px] leading-6 outline-none placeholder:text-faint"
                 aria-label="Your question"
               />
               <SettingsMenu
@@ -452,13 +496,14 @@ export default function Notebook() {
                 ref={sendButton}
                 type="submit"
                 disabled={!canAsk || !question.trim()}
-                className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-ink text-bg transition-opacity disabled:opacity-20"
+                data-press="0"
+                className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden border-2 border-ink bg-ink text-card disabled:opacity-25"
                 aria-label="Send"
               >
-                <ArrowUp size={18} />
+                <ArrowUp size={19} strokeWidth={2.5} />
               </button>
             </form>
-            <p className="mt-2 text-center text-[11px] text-faint">
+            <p className="mt-3 text-center font-mono text-[10.5px] text-faint">
               Answers come only from your selected sources and can still be wrong. Check the citations.
             </p>
           </div>

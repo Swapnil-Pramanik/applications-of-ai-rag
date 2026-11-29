@@ -98,7 +98,7 @@ passages in 0.8 s. A single question is an illustration, not a measurement.
 
 | Feature | Status | Where |
 |---|---|---|
-| Notebook UI: ChatGPT-style chat with typed replies, black-and-white design, collapsible Sources column, settings menu inside the message box, floating summary card, drop-anywhere upload, light-mode design with GSAP motion | Done | `web/` |
+| Notebook UI: ChatGPT-style chat with typed replies, black-and-white design, collapsible Sources column, settings menu inside the message box, floating summary card, drop-anywhere upload, brutalist black-and-white design with GSAP motion | Done | `web/` |
 | Three retrieval strategies in three categories (uninformed / informed / informed + reranked), per selection of sources | Done | `ui/service.py` `STRATEGIES`, `DemoService.retriever` |
 | Answers only from the document, each claim cited; no general-knowledge answers | Done | `app/generation/prompts.py`, `schema.py`, `citations.py` |
 | Conversation memory (last 3 turns) and query planning: follow-ups rewritten, up to 3 searches per question, merged | Done | `app/generation/planner.py`, `DemoService._plan`, `_retrieve` |
@@ -201,8 +201,8 @@ client implements `StructuredClient.generate(prompt) -> ModelAnswer`.
 │   ├── src/app/               # layout.tsx (fonts), globals.css (colour tokens), page.tsx
 │   ├── src/lib/api.ts         # typed fetch client; types mirror api/schemas.py
 │   ├── src/lib/useTypewriter.ts # typed-out replies (presentational)
-│   ├── src/lib/motion.ts      # GSAP set-up (useGSAP, SplitText, reduced motion, exit)
-│   ├── src/components/        # Notebook, SourcesPanel, UploadProgress, ChatTurn, CitationBubble, Steps, CompareTable, Evidence, SettingsMenu, SummaryCard, Welcome, Backdrop, CountUp
+│   ├── src/lib/motion.ts      # GSAP set-up (SplitText, DrawSVG, ScrambleText; usePress, stamp, drawIn, scramble, exit; reduced motion)
+│   ├── src/components/        # Notebook, SourcesPanel, UploadProgress, ChatTurn, CitationBubble, Steps, CompareTable, Evidence, SettingsMenu, SummaryCard, Welcome, Backdrop, Marquee, CountUp, AnswerBody
 │   └── README.md              # per-file table for the frontend
 ├── eval/
 │   ├── golden_set/            # questions.jsonl (60 verified), adversarial.jsonl (40), README.md
@@ -349,12 +349,15 @@ without ruling lines are not detected as tables (their text is still read, cell 
 
 ## Design system
 
-Chat-first, light mode and black-and-white only: an off-white page with white surfaces raised by soft
-shadows, greys, Inter, hairline borders; status shown by icons, weight and labels, never colour. Two areas: the Sources column and
-the chat; settings open from a sliders icon inside the message box, and the source summary floats
-in a rounded card in the top-right corner. Replies are typed out client-side
-(`web/src/lib/useTypewriter.ts`). Motion is GSAP (`web/src/lib/motion.ts`; entrances, count-ups,
-speed bars, springy menus; none with reduced motion). Colour tokens are CSS variables in `web/src/app/globals.css`
+Chat-first and **brutalist**, light mode and black-and-white only: a light grey page with graph paper,
+white boxes with 2 px black borders and hard offset shadows (no blur, no rounded corners), Space Grotesk
+headings in caps and JetBrains Mono labels; status shown by icons, weight and inversion, never colour.
+Two areas: the Sources column and the chat; settings open from a button inside the message box, and the
+source summary floats in a box in the top-right corner. Replies are typed out client-side
+(`web/src/lib/useTypewriter.ts`). Motion is GSAP (`web/src/lib/motion.ts`): every button lifts on hover
+and sinks when pressed (`usePress`), boxes land with their shadow settling (`stamp`), icons draw
+themselves (DrawSVG), labels resolve out of block characters (ScrambleText), plus a ticker, count-ups
+and speed bars; none with reduced motion. Colour tokens are CSS variables in `web/src/app/globals.css`
 (`--bg`, `--card`, `--surface`, `--ink`, `--muted`, `--faint`, `--line`, `--accent`, `--accent-soft`,
 `--good`, `--warn`, `--bad`) exposed to Tailwind as `bg-bg`, `text-muted`, etc. Details in
 `web/README.md`.

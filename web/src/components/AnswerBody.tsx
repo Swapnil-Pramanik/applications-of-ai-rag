@@ -3,7 +3,7 @@
 import { useRef, type ReactNode } from "react";
 
 import { parseTable, renderInline } from "@/lib/markdown";
-import { gsap, reducedMotion, useGSAP } from "@/lib/motion";
+import { gsap, reducedMotion, stamp, useGSAP } from "@/lib/motion";
 
 export type BlockKind = "paragraph" | "heading" | "bullet" | "numbered" | "table";
 
@@ -36,9 +36,11 @@ function Reveal({
   useGSAP(
     () => {
       if (!animate || reducedMotion() || !el.current) return;
-      gsap.from(el.current, vars);
+      const box = el.current.querySelector("[data-stamp]");
+      if (box) stamp(box, 4);
+      else gsap.from(el.current, vars);
       const rows = el.current.querySelectorAll("tbody tr");
-      if (rows.length) gsap.from(rows, { opacity: 0, y: 8, stagger: 0.06, duration: 0.4, delay: 0.15 });
+      if (rows.length) gsap.from(rows, { opacity: 0, x: -14, stagger: 0.06, duration: 0.5, delay: 0.2 });
     },
     { scope: el },
   );
@@ -56,14 +58,14 @@ function AnswerTable({ text, chips, animate }: { text: string; chips: ReactNode;
       vars={{ opacity: 0, y: 10, scale: 0.985, duration: 0.5, ease: "power3.out" }}
       className="my-1"
     >
-      <div className="overflow-x-auto rounded-xl border border-line bg-card shadow-soft">
+      <div data-stamp className="brut overflow-x-auto border-2 border-ink bg-card">
         <table className="w-full border-collapse text-left text-sm">
           <thead>
-            <tr className="border-b border-line bg-surface/70">
+            <tr className="border-b-2 border-ink">
               {table.header.map((h, i) => (
                 <th
                   key={i}
-                  className={`px-3.5 py-2 text-[13px] font-semibold whitespace-nowrap ${table.numeric[i] ? "text-right" : ""}`}
+                  className={`label px-3.5 py-2 whitespace-nowrap ${table.numeric[i] ? "text-right" : ""}`}
                 >
                   {renderInline(h)}
                 </th>
@@ -72,9 +74,9 @@ function AnswerTable({ text, chips, animate }: { text: string; chips: ReactNode;
           </thead>
           <tbody>
             {table.rows.map((row, r) => (
-              <tr key={r} className="border-b border-line/70 last:border-0">
+              <tr key={r} className="border-b border-ink/20 transition-colors last:border-0 hover:bg-surface">
                 {row.map((cell, i) => (
-                  <td key={i} className={`px-3.5 py-2 align-top ${table.numeric[i] ? "text-right tabular-nums" : ""}`}>
+                  <td key={i} className={`px-3.5 py-2 align-top ${table.numeric[i] ? "text-right font-mono text-[13px] tabular-nums" : ""}`}>
                     {renderInline(cell)}
                   </td>
                 ))}
@@ -83,7 +85,7 @@ function AnswerTable({ text, chips, animate }: { text: string; chips: ReactNode;
           </tbody>
         </table>
       </div>
-      {chips && <p className="mt-1 text-right text-xs text-faint">Source {chips}</p>}
+      {chips && <p className="label mt-2 text-right text-faint">Source {chips}</p>}
     </Reveal>
   );
 }
@@ -142,7 +144,7 @@ export default function AnswerBody({ segments, shown, done, animate, chips }: Pr
   }
   const caret = (i: number) => (i === typingIndex ? "caret" : "");
   const label = (seg: Segment) =>
-    seg.heading && <p className="mt-5 mb-1 text-[11px] font-medium tracking-wider text-faint uppercase">{seg.heading}</p>;
+    seg.heading && <p className="label mt-6 mb-1.5 inline-block border-2 border-ink px-2 py-0.5">{seg.heading}</p>;
 
   return (
     <div className="space-y-3">
@@ -155,14 +157,14 @@ export default function AnswerBody({ segments, shown, done, animate, chips }: Pr
             <div key={gi}>
               {label(segments[g.indices[0]])}
               <ListTag
-                className={`space-y-1.5 pl-6 marker:text-faint ${g.ordered ? "list-decimal marker:font-medium marker:text-muted" : "list-disc"}`}
+                className={`space-y-1.5 pl-7 marker:font-mono marker:font-bold marker:text-ink ${g.ordered ? "list-[decimal-leading-zero] marker:text-[13px]" : "list-[square]"}`}
               >
                 {shownItems.map((i) => (
                   <Reveal
                     key={i}
                     as="li"
                     animate={animate}
-                    vars={{ opacity: 0, x: -8, duration: 0.35, ease: "power2.out" }}
+                    vars={{ opacity: 0, x: -14, duration: 0.45, ease: "expo.out" }}
                     className={`pl-1 ${caret(i)} ${segments[i].muted ? "text-muted" : ""}`}
                   >
                     {inline(i)}
@@ -189,8 +191,8 @@ export default function AnswerBody({ segments, shown, done, animate, chips }: Pr
               key={gi}
               as="h3"
               animate={animate}
-              vars={{ opacity: 0, y: 6, duration: 0.4 }}
-              className={`pt-3 text-[17px] font-semibold tracking-tight first:pt-0 ${caret(i)}`}
+              vars={{ opacity: 0, x: -20, duration: 0.6, ease: "expo.out" }}
+              className={`mt-3 border-b-2 border-ink pb-1 text-[17px] font-bold tracking-tight uppercase first:mt-0 ${caret(i)}`}
             >
               {renderInline(seg.text.slice(0, visible(i)), visible(i) < weight(seg))}
             </Reveal>

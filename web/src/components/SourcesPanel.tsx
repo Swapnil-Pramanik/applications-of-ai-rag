@@ -5,7 +5,7 @@ import { useRef } from "react";
 
 import UploadProgress, { type Upload } from "@/components/UploadProgress";
 import type { Source } from "@/lib/api";
-import { exit, gsap, reducedMotion, useGSAP } from "@/lib/motion";
+import { drawIn, exit, gsap, reducedMotion, useGSAP } from "@/lib/motion";
 
 interface Props {
   sources: Source[];
@@ -39,7 +39,7 @@ function SourceRow({
   useGSAP(
     () => {
       if (reducedMotion()) return;
-      gsap.from(row.current, { height: 0, opacity: 0, x: -16, duration: 0.5, delay: 0.3 + index * 0.06, clearProps: "height" });
+      gsap.from(row.current, { height: 0, opacity: 0, x: -24, duration: 0.6, delay: 0.3 + index * 0.06, clearProps: "height" });
     },
     { scope: row },
   );
@@ -50,20 +50,20 @@ function SourceRow({
         return;
       }
       if (reducedMotion()) return;
-      gsap.fromTo(box.current, { scale: 0.6 }, { scale: 1, duration: 0.5, ease: "elastic.out(1.2, 0.4)" });
-      if (on) gsap.from(box.current!.querySelector("svg"), { scale: 0, rotate: -45, duration: 0.4, ease: "back.out(3)" });
+      gsap.fromTo(box.current, { scale: 0.7, rotate: on ? -12 : 12 }, { scale: 1, rotate: 0, duration: 0.6, ease: "elastic.out(1.2, 0.4)" });
+      if (on) drawIn(box.current, { duration: 0.4 });
     },
     { dependencies: [on] },
   );
 
   return (
-    <li ref={row} className="group flex items-center gap-2 overflow-hidden rounded-lg px-2 py-2 transition-colors hover:bg-surface">
-      <FileText size={16} className="shrink-0 text-faint" />
+    <li ref={row} className="group flex items-center gap-2.5 overflow-hidden border-b border-ink/20 px-1 py-2.5 transition-colors last:border-0 hover:bg-surface">
+      <FileText size={16} className="shrink-0" />
       <button type="button" onClick={onToggle} className="min-w-0 flex-1 text-left" aria-pressed={on}>
-        <div className={`truncate text-sm transition-colors ${on ? "text-ink" : "text-faint"}`} title={s.filename}>
+        <div className={`truncate text-sm font-bold transition-colors ${on ? "text-ink" : "text-faint line-through"}`} title={s.filename}>
           {s.filename}
         </div>
-        <div className="text-xs text-faint">
+        <div className="font-mono text-[11px] text-faint">
           {s.chunks} passages
           {s.ocr_pages > 0 && " · read by OCR"}
           {s.guide_status === "pending" && " · writing summary…"}
@@ -79,21 +79,22 @@ function SourceRow({
             gsap.set(row.current, { clearProps: "all" });
           })
         }
-        className="rounded p-0.5 text-faint opacity-0 group-hover:opacity-100 hover:text-bad focus:opacity-100"
+        data-press="0"
+        className="grid h-6 w-6 place-items-center border-2 border-ink bg-card opacity-0 group-hover:opacity-100 focus:opacity-100"
         aria-label={`Remove ${s.filename}`}
       >
-        <X size={14} />
+        <X size={12} strokeWidth={3} />
       </button>
       <button
         ref={box}
         type="button"
         onClick={onToggle}
-        className={`grid h-4 w-4 shrink-0 place-items-center rounded border transition-colors ${
-          on ? "border-ink bg-ink text-card" : "border-faint bg-card"
+        className={`grid h-5 w-5 shrink-0 place-items-center border-2 border-ink transition-colors ${
+          on ? "bg-ink text-card" : "bg-card"
         }`}
         aria-label={`${on ? "Exclude" : "Include"} ${s.filename}`}
       >
-        {on && <Check size={11} strokeWidth={3} />}
+        {on && <Check size={12} strokeWidth={3.5} />}
       </button>
     </li>
   );
@@ -110,24 +111,26 @@ export default function SourcesPanel(props: Props) {
       ) : (
         <button
           type="button"
+          data-press="4"
           onClick={props.onPick}
-          className="group flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-faint/60 py-2.5 text-sm font-medium transition-colors hover:border-faint hover:bg-surface"
+          className="brut group flex w-full items-center justify-center gap-2 border-2 border-ink bg-card py-2.5"
         >
-          <Plus size={15} className="transition-transform duration-300 group-hover:rotate-90" />
-          Add source
+          <Plus size={15} strokeWidth={3} className="transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:rotate-180" />
+          <span className="label">Add source</span>
         </button>
       )}
-      {uploadError && <p className="text-xs text-muted">{uploadError}</p>}
+      {uploadError && <p className="border-2 border-ink px-2 py-1.5 text-xs text-muted">{uploadError}</p>}
 
       {sources.length > 0 && (
         <div>
-          <button
-            type="button"
-            onClick={props.onToggleAll}
-            className="mb-1 px-2 text-xs text-muted hover:text-ink"
-          >
-            {allSelected ? "Deselect all" : "Select all"}
-          </button>
+          <div className="mb-1 flex items-center justify-between border-b-2 border-ink pb-1.5">
+            <span className="label text-faint">
+              {selected.size}/{sources.length} selected
+            </span>
+            <button type="button" onClick={props.onToggleAll} className="label underline decoration-2 underline-offset-4 hover:no-underline">
+              {allSelected ? "Deselect all" : "Select all"}
+            </button>
+          </div>
           <ul>
             {sources.map((s, i) => (
               <SourceRow

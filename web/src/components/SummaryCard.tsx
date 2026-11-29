@@ -4,7 +4,7 @@ import { ChevronDown } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import type { Source } from "@/lib/api";
-import { exit, gsap, reducedMotion, useGSAP } from "@/lib/motion";
+import { exit, gsap, reducedMotion, stamp, useGSAP } from "@/lib/motion";
 
 const WIDE = "(min-width: 1280px)";
 
@@ -27,16 +27,7 @@ export default function SummaryCard({ sources, fold }: { sources: Source[]; fold
   useGSAP(
     () => {
       if (!visible || reducedMotion()) return;
-      gsap.from(card.current, {
-        y: -18,
-        x: 12,
-        scale: 0.94,
-        opacity: 0,
-        duration: 0.8,
-        ease: "back.out(1.8)",
-        delay: 0.35,
-        transformOrigin: "top right",
-      });
+      stamp(card.current, 4, { delay: 0.5 });
     },
     { dependencies: [visible] },
   );
@@ -49,14 +40,14 @@ export default function SummaryCard({ sources, fold }: { sources: Source[]; fold
         gsap.set(chevron.current, { rotate: isOpen ? 180 : 0 });
         return;
       }
-      gsap.to(chevron.current, { rotate: isOpen ? 180 : 0, duration: 0.45, ease: "back.out(2)" });
+      gsap.to(chevron.current, { rotate: isOpen ? 180 : 0, duration: 0.6, ease: "expo.out" });
       if (open !== true) return;
       gsap.fromTo(
         body.current,
         { height: 0, opacity: 0 },
-        { height: "auto", opacity: 1, duration: 0.5, ease: "power3.out", clearProps: "height,opacity" },
+        { height: "auto", opacity: 1, duration: 0.6, ease: "expo.out", clearProps: "height,opacity" },
       );
-      gsap.from(body.current.querySelectorAll("[data-summary]"), { y: 10, opacity: 0, stagger: 0.08, duration: 0.4, delay: 0.12 });
+      gsap.from(body.current.querySelectorAll("[data-summary]"), { x: -12, opacity: 0, stagger: 0.08, duration: 0.5, delay: 0.12 });
     },
     { dependencies: [open, visible] },
   );
@@ -95,7 +86,7 @@ export default function SummaryCard({ sources, fold }: { sources: Source[]; fold
   return (
     <div
       ref={card}
-      className={`absolute top-16 right-4 z-20 rounded-2xl border border-line bg-card/90 shadow-float backdrop-blur-md ${width}`}
+      className={`brut absolute top-28 right-4 z-20 border-2 border-ink bg-card ${width}`}
     >
       <button
         type="button"
@@ -103,20 +94,22 @@ export default function SummaryCard({ sources, fold }: { sources: Source[]; fold
         className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left"
         aria-expanded={open ?? undefined}
       >
-        <span className="text-[11px] font-medium tracking-wider text-faint uppercase">
+        <span className="label">
           Summary{sources.length > 1 ? ` · ${sources.length} sources` : ""}
         </span>
-        <ChevronDown ref={chevron} size={15} className="text-faint" />
+        <ChevronDown ref={chevron} size={16} strokeWidth={2.5} />
       </button>
       <div ref={body} className={`overflow-hidden ${shown}`}>
-        <div className="max-h-[50vh] space-y-4 overflow-y-auto px-4 pb-4">
+        <div className="max-h-[50vh] space-y-4 overflow-y-auto border-t-2 border-ink px-4 pt-3 pb-4">
           {sources.map((s) => (
             <div key={s.filename} data-summary>
-              {sources.length > 1 && <div className="truncate text-xs text-faint">{s.filename}</div>}
+              {sources.length > 1 && <div className="truncate font-mono text-[11px] font-semibold">{s.filename}</div>}
               <p data-summary-text className="mt-0.5 text-sm leading-relaxed">
                 {s.summary ??
                   (s.guide_status === "pending" ? (
-                    <span className="shimmer">Reading the document…</span>
+                    <span className="font-mono text-xs text-muted">
+                      Reading the document<span className="blink">_</span>
+                    </span>
                   ) : (
                     <span className="text-muted">No summary (the LLM was unavailable).</span>
                   ))}

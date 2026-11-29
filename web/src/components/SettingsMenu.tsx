@@ -4,7 +4,7 @@ import { Check, SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { Meta } from "@/lib/api";
-import { exit, gsap, reducedMotion, useGSAP } from "@/lib/motion";
+import { drawIn, exit, gsap, reducedMotion, scramble, stamp, useGSAP } from "@/lib/motion";
 
 interface Props {
   meta: Meta | null;
@@ -22,7 +22,7 @@ function Switch({ on, label, onChange }: { on: boolean; label: string; onChange:
   // The knob springs across, squashing a little on the way.
   useGSAP(
     () => {
-      const x = on ? 16 : 0;
+      const x = on ? 20 : 0;
       if (first.current || reducedMotion()) {
         first.current = false;
         gsap.set(knob.current, { x });
@@ -43,9 +43,13 @@ function Switch({ on, label, onChange }: { on: boolean; label: string; onChange:
       aria-checked={on}
       aria-label={label}
       onClick={() => onChange(!on)}
-      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors duration-300 ${on ? "bg-accent" : "bg-line"}`}
+      data-press="0"
+      className={`relative h-6 w-11 shrink-0 border-2 border-ink transition-colors duration-300 ${on ? "bg-ink" : "bg-card"}`}
     >
-      <span ref={knob} className="absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-card shadow-soft" />
+      <span
+        ref={knob}
+        className={`absolute top-0.5 left-0.5 h-4 w-4 transition-colors duration-300 ${on ? "bg-card" : "bg-ink"}`}
+      />
     </button>
   );
 }
@@ -62,9 +66,25 @@ export default function SettingsMenu(props: Props) {
   const strategies = meta?.strategies ?? [];
   const current = strategies.find((s) => s.key === strategy);
 
+  const label = useRef<HTMLSpanElement>(null);
+  const shownLabel = compare ? "Compare all" : (current?.label ?? "Settings");
+
   const close = useCallback(() => {
-    exit(panel.current, { opacity: 0, y: 8, scale: 0.96, duration: 0.18 }, () => setOpen(false));
+    exit(panel.current, { opacity: 0, y: 12, duration: 0.2 }, () => setOpen(false));
   }, []);
+
+  // The button's label resolves out of block characters when the strategy changes.
+  const firstLabel = useRef(true);
+  useGSAP(
+    () => {
+      if (firstLabel.current) {
+        firstLabel.current = false;
+        return;
+      }
+      scramble(label.current, shownLabel, 0.6);
+    },
+    { dependencies: [shownLabel] },
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -84,24 +104,16 @@ export default function SettingsMenu(props: Props) {
   useGSAP(
     () => {
       if (reducedMotion()) return;
-      gsap.to(icon.current, { rotate: open ? 180 : 0, duration: 0.5, ease: "back.out(2)" });
+      gsap.to(icon.current, { rotate: open ? 180 : 0, duration: 0.6, ease: "expo.out" });
       if (!open) return;
-      gsap
-        .timeline()
-        .from(panel.current, {
-          opacity: 0,
-          y: 14,
-          scale: 0.92,
-          transformOrigin: "bottom right",
-          duration: 0.45,
-          ease: "back.out(1.7)",
-        })
-        .from(panel.current!.querySelectorAll("[data-item]"), { y: 10, opacity: 0, stagger: 0.04, duration: 0.35 }, 0.08);
+      stamp(panel.current, 6);
+      gsap.from(panel.current!.querySelectorAll("[data-item]"), { x: -14, opacity: 0, stagger: 0.04, duration: 0.5, delay: 0.1 });
     },
     { dependencies: [open] },
   );
 
-  // A soft pill slides behind the chosen strategy; the tick pops.
+  // A solid block slides to the chosen strategy and inverts it (mix-blend-mode:
+  // difference turns the black text under it white); its tick draws itself.
   useGSAP(
     () => {
       if (!open || !list.current || !highlight.current) return;
@@ -109,8 +121,8 @@ export default function SettingsMenu(props: Props) {
       if (!chosen) return;
       const to = { y: chosen.offsetTop, height: chosen.offsetHeight, opacity: 1 };
       if (reducedMotion() || gsap.getProperty(highlight.current, "opacity") === 0) gsap.set(highlight.current, to);
-      else gsap.to(highlight.current, { ...to, duration: 0.45, ease: "power3.inOut" });
-      if (!reducedMotion()) gsap.from(chosen.querySelector("[data-check]"), { scale: 0, rotate: -90, duration: 0.45, ease: "back.out(3)" });
+      else gsap.to(highlight.current, { ...to, duration: 0.55, ease: "expo.inOut" });
+      drawIn(chosen.querySelector("[data-check]"), { delay: 0.2, duration: 0.45 });
     },
     { dependencies: [open, strategy] },
   );
@@ -120,16 +132,17 @@ export default function SettingsMenu(props: Props) {
       <button
         type="button"
         onClick={() => (open ? close() : setOpen(true))}
-        className={`flex h-9 items-center gap-1.5 rounded-full px-2.5 text-muted transition-colors hover:bg-surface hover:text-ink ${
-          open ? "bg-surface text-ink" : ""
+        data-press="0"
+        className={`flex h-10 items-center gap-2 border-2 border-ink px-2.5 transition-colors ${
+          open ? "bg-ink text-card" : "bg-card text-ink"
         }`}
         aria-label="Settings"
         aria-expanded={open}
         title={current ? `Settings · ${current.label}${compare ? " · comparing all three" : ""}` : "Settings"}
       >
         <SlidersHorizontal ref={icon} size={17} />
-        <span className="hidden max-w-36 truncate text-xs sm:inline">
-          {compare ? "Compare all" : (current?.label ?? "Settings")}
+        <span ref={label} className="label hidden max-w-40 truncate sm:inline">
+          {shownLabel}
         </span>
       </button>
 
@@ -138,13 +151,17 @@ export default function SettingsMenu(props: Props) {
           ref={panel}
           role="dialog"
           aria-label="Settings"
-          className="absolute right-0 bottom-full z-40 mb-3 w-[min(22rem,calc(100vw-2rem))] rounded-2xl border border-line bg-card p-2 shadow-float"
+          className="brut-lg absolute right-0 bottom-full z-40 mb-4 w-[min(23rem,calc(100vw-2rem))] border-2 border-ink bg-card"
         >
-          <p data-item className="px-2 pt-1 pb-1.5 text-[11px] font-medium tracking-wider text-faint uppercase">
+          <p data-item className="label border-b-2 border-ink px-3 py-2">
             Retrieval strategy
           </p>
-          <div ref={list} className="relative space-y-0.5">
-            <div ref={highlight} aria-hidden className="absolute inset-x-0 top-0 rounded-xl bg-surface opacity-0" />
+          <div ref={list} className="relative isolate bg-card">
+            <div
+              ref={highlight}
+              aria-hidden
+              className="pointer-events-none absolute inset-x-0 top-0 z-10 bg-white opacity-0 mix-blend-difference"
+            />
             {strategies.map((s) => {
               const on = s.key === strategy;
               return (
@@ -153,15 +170,15 @@ export default function SettingsMenu(props: Props) {
                   data-item
                   type="button"
                   onClick={() => props.onStrategy(s.key)}
-                  className="relative flex w-full gap-2.5 rounded-xl px-2 py-2 text-left transition-colors hover:bg-surface/60"
+                  className="relative flex w-full gap-3 border-b border-ink/20 px-3 py-2.5 text-left transition-colors last:border-0 hover:bg-surface"
                   aria-pressed={on}
                 >
-                  <span className="mt-0.5 grid h-4 w-4 shrink-0 place-items-center">
-                    {on && <Check data-check size={15} strokeWidth={2.5} />}
+                  <span className="mt-0.5 grid h-4 w-4 shrink-0 place-items-center border-2 border-ink">
+                    {on && <Check data-check size={12} strokeWidth={3.5} />}
                   </span>
                   <span className="min-w-0">
-                    <span className="block text-sm">
-                      {s.label} <span className="text-xs text-faint">· {s.family_label}</span>
+                    <span className="block text-sm font-bold uppercase">
+                      {s.label} <span className="font-mono text-[11px] font-normal normal-case">· {s.family_label}</span>
                     </span>
                     <span className="block text-xs text-muted">{s.blurb}</span>
                   </span>
@@ -170,22 +187,22 @@ export default function SettingsMenu(props: Props) {
             })}
           </div>
 
-          <div className="mt-2 space-y-3 border-t border-line px-2 pt-3 pb-1.5">
+          <div className="space-y-3 border-t-2 border-ink px-3 pt-3 pb-3">
             <div data-item className="flex items-center justify-between gap-3 text-sm">
-              <span>
+              <span className="font-bold uppercase">
                 Compare all three
-                <span className="block text-xs text-muted">Answer with each strategy and compare their speed</span>
+                <span className="block text-xs font-normal normal-case text-muted">Answer with each strategy and compare their speed</span>
               </span>
               <Switch on={compare} label="Compare all three strategies" onChange={props.onCompare} />
             </div>
             <div data-item className="flex items-center justify-between gap-3 text-sm">
-              <span>
+              <span className="font-bold uppercase">
                 Write answers
-                <span className="block text-xs text-muted">Off: show retrieved passages only, no API use</span>
+                <span className="block text-xs font-normal normal-case text-muted">Off: show retrieved passages only, no API use</span>
               </span>
               <Switch on={generate} label="Write answers with the LLM" onChange={props.onGenerate} />
             </div>
-            <p data-item className="text-xs text-faint">
+            <p data-item className="label text-faint">
               Model · {meta?.llm ?? "…"}
             </p>
           </div>

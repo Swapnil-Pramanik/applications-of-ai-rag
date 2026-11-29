@@ -3,7 +3,7 @@
 import { useRef } from "react";
 
 import type { QueryResponse } from "@/lib/api";
-import { gsap, reducedMotion, useGSAP } from "@/lib/motion";
+import { gsap, reducedMotion, stamp, useGSAP } from "@/lib/motion";
 
 const STATUS: Record<string, string> = {
   found: "found",
@@ -26,20 +26,22 @@ export default function CompareTable({ rows, chosen }: { rows: QueryResponse[]; 
   useGSAP(
     () => {
       if (reducedMotion()) return;
+      stamp(root.current, 4);
       gsap
-        .timeline()
-        .from("tbody tr", { x: -14, opacity: 0, stagger: 0.09, duration: 0.45 })
-        .from("[data-bar]", { scaleX: 0, transformOrigin: "left center", stagger: 0.12, duration: 0.9, ease: "power3.out" }, "-=0.2")
-        .from("[data-fastest]", { scale: 0, duration: 0.5, ease: "back.out(3)" }, "-=0.3");
+        .timeline({ delay: 0.15 })
+        .from("tbody tr", { x: -20, opacity: 0, stagger: 0.09, duration: 0.55 })
+        .from("[data-bar]", { scaleX: 0, transformOrigin: "left center", stagger: 0.12, duration: 1, ease: "expo.out" }, "-=0.3")
+        .from("[data-fastest]", { scale: 0, rotate: -90, duration: 0.5, ease: "back.out(3)" }, "-=0.4");
     },
     { scope: root },
   );
 
   return (
-    <div ref={root} className="overflow-x-auto rounded-2xl border border-line bg-card px-3 py-2 shadow-soft">
-      <table className="w-full text-left text-xs tabular-nums">
-        <thead className="text-faint">
-          <tr className="border-b border-line">
+    <div ref={root} className="brut overflow-x-auto border-2 border-ink bg-card">
+      <p className="label border-b-2 border-ink px-3 py-1.5">Compare · same question, three strategies</p>
+      <table className="mx-3 my-1 w-[calc(100%-1.5rem)] text-left font-mono text-[11.5px] tabular-nums">
+        <thead className="label text-faint">
+          <tr className="border-b-2 border-ink">
             <th className="py-1.5 pr-3 font-medium">Strategy</th>
             <th className="py-1.5 pr-3 text-right font-medium">Retrieve s</th>
             <th className="py-1.5 pr-3 text-right font-medium">Answer s</th>
@@ -57,7 +59,7 @@ export default function CompareTable({ rows, chosen }: { rows: QueryResponse[]; 
           {rows.map((r) => (
             <tr
               key={r.strategy}
-              className={`border-b border-line/60 ${r.strategy === chosen ? "font-semibold" : "text-muted"}`}
+              className={`border-b border-ink/20 last:border-0 ${r.strategy === chosen ? "font-bold" : "text-muted"}`}
             >
               <td className="py-1.5 pr-3 whitespace-nowrap">
                 {r.strategy_label} <span className="font-normal text-faint">· {r.family_label}</span>
@@ -68,16 +70,14 @@ export default function CompareTable({ rows, chosen }: { rows: QueryResponse[]; 
               <td className="py-1.5 pr-3 text-right">
                 {s(r.strategy_seconds)}
                 {r.strategy_seconds === fastest && (
-                  <span data-fastest className="ml-1 inline-block text-faint">
-                    ●
-                  </span>
+                  <span data-fastest className="ml-1.5 inline-block h-2 w-2 bg-ink align-middle" aria-label="fastest" />
                 )}
               </td>
               <td className="py-1.5 pr-3">
-                <div className="h-1.5 w-24 overflow-hidden rounded-full bg-surface">
+                <div className="h-3 w-24 border-2 border-ink bg-card">
                   <div
                     data-bar
-                    className={`h-full rounded-full ${r.strategy === chosen ? "bg-ink" : "bg-faint"}`}
+                    className={`h-full ${r.strategy === chosen ? "bg-ink" : "stripes"}`}
                     style={{ width: `${Math.max(4, (r.strategy_seconds / slowest) * 100)}%` }}
                   />
                 </div>
@@ -90,9 +90,9 @@ export default function CompareTable({ rows, chosen }: { rows: QueryResponse[]; 
           ))}
         </tbody>
       </table>
-      <p className="mt-1.5 text-[11px] text-faint">
+      <p className="border-t-2 border-ink px-3 py-2 text-[11px] text-faint">
         Each strategy answered the same question, one after another
-        {plan > 0 ? ` (after one shared ${s(plan)} s step that understood the question)` : ""}. ● fastest. &quot;Whole doc&quot; means its top
+        {plan > 0 ? ` (after one shared ${s(plan)} s step that understood the question)` : ""}. ■ fastest. &quot;Whole doc&quot; means its top
         passages missed and the LLM had to read the whole document. Speed bars are strategy time, longest = slowest.
         Bold: the answer shown above.
       </p>
