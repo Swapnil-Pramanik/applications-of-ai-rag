@@ -54,7 +54,11 @@ are marked ≈; unreadable ones are left out. If the vision call fails, Tesserac
 figure's printed text instead. Up to 15 figures per file (~2k tokens each, a separate quota).
 Answers can in turn **draw charts**: a `chart` block is a table the UI draws as a bar, line or
 pie chart, but only if every number in it is in the passages it cites or comes from the
-calculator; otherwise it is shown as a table. Tested 2026-11-29 on two generated charts (a bar
+calculator; otherwise it is shown as a table. Asked about a plot, the answer redraws it (one chart
+per panel); a table whose only sources are readings of a chart is drawn as that chart too, and a
+block holding several tables is split. On the owner's FactIndic paper (Fig. 1, two panels, no
+printed values) the redrawn recall and precision lines matched the figure to within ~0.005,
+except two precision estimates ~0.015 low (shown as ≈ estimates). Tested 2026-11-29 on two generated charts (a bar
 chart with printed values and a two-series line chart without): every value read correctly.
 Not yet measured on real scanned or dense figures.
 
@@ -296,6 +300,10 @@ client implements `StructuredClient.generate(prompt) -> ModelAnswer`.
      and a heading left with nothing under it is removed. A `chart` (a table plus `chart_type`
      bar/line/pie) is kept as a chart only if every number in it appears in its cited passages
      (half-up rounding allowed) or in the calculator's results; otherwise it becomes a table.
+     A block with several tables is split into one block per table, and a table whose only
+     sources are figure readings is redrawn as that figure's chart type (same check).
+   - In the chat, the strategy, step timings, rewritten question, Compare table and retrieved
+     passages sit in a "How this answer was found" panel under the answer, folded by default.
    - If evidence is not `found` and the document has passages the first call did not see, the LLM
      is asked again with `document_passages` (whole document up to 8k chars; for a long document,
      the full pages of the first passages: consecutive pages grouped into runs, runs ranked by

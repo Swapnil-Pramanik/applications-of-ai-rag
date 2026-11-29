@@ -13,7 +13,9 @@ actually returned.
    never shows an uncited claim as coming from the documents.
 3. **Check charts.** A `chart` claim is drawn only if its numbers all appear in
    the passages it cites or come from the calculator (`charts.py`); otherwise
-   it is shown as a plain table.
+   it is shown as a plain table. A block holding several tables is split into
+   one block per table, and a table whose only sources are readings of a chart
+   in the document is redrawn as that chart (same check).
 4. **Assemble.** Citations are built from our records of the passages, so
    filename, page and chunk index never come from the model's text.
 
@@ -27,7 +29,13 @@ import re
 
 from app.core.config import settings
 from app.generation.calculator import fill_in, run_all
-from app.generation.charts import chart_data, is_grounded, parse_table
+from app.generation.charts import (
+    chart_data,
+    figure_chart_type,
+    is_grounded,
+    parse_table,
+    split_tables,
+)
 from app.generation.schema import Answer, BlockKind, ChartType, Citation, Claim, ModelAnswer
 from app.retrieval.base import RetrievedChunk
 
@@ -110,19 +118,20 @@ def assemble(
             continue
         if not text:
             continue
-        kind: BlockKind = model_claim.kind
-        chart_type: ChartType | None = None
-        if kind == "chart":
-            computed = [c.value for c in calculations if c.value is not None]
-            kind, chart_type = chart_or_table(text, model_claim.chart_type, resolved, computed)
-        claims.append(
-            Claim(
-                text=text,
-                citations=tuple(Citation.from_chunk(chunk) for chunk in resolved),
-                kind=kind,
-                chart_type=chart_type,
-            )
-        )
+        citations = tuple(Citation.from_chunk(chunk) for chunk in resolved)
+        if model_claim.kind not in ("table", "chart"):
+            claims.append(Claim(text=text, citations=citations, kind=model_claim.kind))
+            continue
+        computed = [c.value for c in calculations if c.value is not None]
+        # Data read from a chart in the document is drawn as that chart again.
+        from_figure = figure_chart_type(chunk.text for chunk in resolved)
+        for part in split_tables(text):
+            kind: BlockKind = model_claim.kind
+            chart_type: ChartType | None = None
+            if kind == "chart" or from_figure:
+                wanted = model_claim.chart_type if kind == "chart" else from_figure
+                kind, chart_type = chart_or_table(part, wanted, resolved, computed)  # type: ignore[arg-type]
+            claims.append(Claim(text=part, citations=citations, kind=kind, chart_type=chart_type))
     claims = _drop_empty_headings(claims)
 
     if not claims:

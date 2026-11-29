@@ -121,3 +121,54 @@ def test_the_prompt_explains_charts_and_figure_passages() -> None:
     assert '"chart"' in SYSTEM_INSTRUCTION
     assert "chart_type" in SYSTEM_INSTRUCTION
     assert "Figure on page N" in SYSTEM_INSTRUCTION
+
+
+FIGURE = (
+    "Figure on page 3 (line chart): Fact recall (left) and Fact precision (right)\n"
+    "Fact recall - plain: 0 = ≈0.305; 20 = ≈0.315; 40 = ≈0.325\n"
+    "Fact precision - plain: 0 = ≈0.975; 20 = ≈0.94; 40 = ≈0.96"
+)
+TWO_TABLES = (
+    "| Mixing (%) | Fact recall - plain |\n|---|---|\n| 0 | ≈0.305 |\n| 20 | ≈0.315 |\n"
+    "| 40 | ≈0.325 |\n\n"
+    "| Mixing (%) | Fact precision - plain |\n|---|---|\n| 0 | ≈0.975 |\n| 20 | ≈0.94 |\n"
+    "| 40 | ≈0.96 |"
+)
+
+
+def test_two_tables_in_one_block_are_split() -> None:
+    from app.generation.charts import split_tables
+
+    parts = split_tables(TWO_TABLES)
+    assert len(parts) == 2
+    assert parts[1].startswith("| Mixing (%) | Fact precision - plain |")
+    assert split_tables(TABLE) == [TABLE]
+
+
+def test_a_table_read_from_a_chart_is_redrawn_as_that_chart() -> None:
+    """The model answered a question about a plot with a table: the app draws it again."""
+    answer = assemble(
+        ModelAnswer(
+            evidence="found",
+            claims=[ModelClaim(kind="table", text=TWO_TABLES, source_ids=[1])],
+        ),
+        [chunk(FIGURE)],
+    )
+    assert [(c.kind, c.chart_type) for c in answer.claims] == [("chart", "line"), ("chart", "line")]
+
+
+def test_a_table_from_ordinary_text_stays_a_table() -> None:
+    answer = assemble(
+        ModelAnswer(
+            evidence="found", claims=[ModelClaim(kind="table", text=TABLE, source_ids=[1])]
+        ),
+        [chunk("2020 = 120; 2021 = 145; 2022 = 180")],
+    )
+    assert answer.claims[0].kind == "table"
+
+
+def test_the_prompt_asks_to_redraw_figures_one_chart_per_panel() -> None:
+    from app.generation.prompts import SYSTEM_INSTRUCTION
+
+    assert "redraw it" in SYSTEM_INSTRUCTION
+    assert "never two in the same claim" in SYSTEM_INSTRUCTION

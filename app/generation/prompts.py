@@ -72,7 +72,11 @@ three or more numbers that are easier to compare as a picture (values per year, 
 semester, per category); usually put a one-sentence paragraph before it. Never chart a single \
 number. Only numbers that appear in the SOURCES or come from `calculations` (write {name}) \
 may go in it; values marked ≈ in a figure reading are estimates, so keep the ≈ and say so. \
-Cite every source it draws on.
+Cite every source it draws on. When the question asks about a figure, plot, graph or chart, or \
+the answer's numbers come from a "Figure on page N" passage, redraw it: one "chart" claim per \
+panel or metric (for example one for recall and one for precision), with the figure's own type \
+("line chart" -> "line"), then a short paragraph on what it shows. One table or chart per claim, \
+never two in the same claim.
    - "heading": a short section title (2-6 words, no sources). Only for long answers with \
 distinct parts; never for short answers.
    In the text, use **bold** for the key term or number a reader is looking for (for example \

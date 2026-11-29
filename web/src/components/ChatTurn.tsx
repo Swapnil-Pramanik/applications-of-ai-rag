@@ -1,6 +1,6 @@
 "use client";
 
-import { Plus, SearchX, TriangleAlert } from "lucide-react";
+import { ChevronRight, Plus, SearchX, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import AnswerBody, { weight, type Segment } from "@/components/AnswerBody";
@@ -10,7 +10,7 @@ import CountUp from "@/components/CountUp";
 import Evidence from "@/components/Evidence";
 import Steps from "@/components/Steps";
 import type { QueryResponse } from "@/lib/api";
-import { drawIn, gsap, POP, reducedMotion, scramble, stamp, useGSAP } from "@/lib/motion";
+import { drawIn, exit, gsap, POP, reducedMotion, scramble, stamp, useGSAP } from "@/lib/motion";
 import { useTypewriter } from "@/lib/useTypewriter";
 
 export interface Turn {
@@ -199,8 +199,125 @@ function Thinking({ turn }: { turn: Turn }) {
   );
 }
 
-export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animate: boolean; onGrow: () => void }) {
+const secs = (x: number) => `${x.toFixed(x < 0.1 ? 2 : 1)} s`;
+
+/**
+ * How the answer was found: the strategy and step timings, how the question was understood,
+ * the Compare table and the retrieved passages. Folded away by default under a dashed rule, so
+ * it is never mistaken for part of the answer; one click unfolds it (and folds it again).
+ */
+function RetrievalDetails({ turn, result }: { turn: Turn; result: QueryResponse }) {
+  const [open, setOpen] = useState(false);
   const [showEvidence, setShowEvidence] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  const chevron = useRef<SVGSVGElement>(null);
+  const evidence = useRef<HTMLDivElement>(null);
+  const plus = useRef<SVGSVGElement>(null);
+
+  const toggle = () =>
+    open ? exit(body.current, { height: 0, opacity: 0, duration: 0.3, ease: "power2.inOut" }, () => setOpen(false)) : setOpen(true);
+
+  // Unfolding: the panel grows to its height, then its rows fade up one after another.
+  useGSAP(
+    () => {
+      if (reducedMotion()) {
+        gsap.set(chevron.current, { rotate: open ? 90 : 0 });
+        return;
+      }
+      gsap.to(chevron.current, { rotate: open ? 90 : 0, duration: 0.45, ease: "power3.inOut" });
+      if (!open || !body.current) return;
+      gsap.fromTo(
+        body.current,
+        { height: 0, opacity: 0 },
+        { height: "auto", opacity: 1, duration: 0.55, ease: "power3.inOut", clearProps: "height,opacity" },
+      );
+      gsap.from(body.current.querySelectorAll("[data-detail]"), { y: 8, opacity: 0, stagger: 0.06, duration: 0.45, delay: 0.2 });
+    },
+    { dependencies: [open] },
+  );
+  // The passages toggle's plus turns into a cross, and the passages unfold.
+  useGSAP(
+    () => {
+      if (reducedMotion()) return void gsap.set(plus.current, { rotate: showEvidence ? 45 : 0 });
+      gsap.to(plus.current, { rotate: showEvidence ? 45 : 0, duration: 0.45, ease: "back.out(2.5)" });
+      if (!showEvidence || !evidence.current) return;
+      gsap.from(evidence.current, { height: 0, opacity: 0, duration: 0.55, ease: "expo.out", clearProps: "height" });
+      gsap.from(evidence.current.querySelectorAll("[data-passage]"), { x: -14, opacity: 0, stagger: 0.04, duration: 0.45, delay: 0.1 });
+    },
+    { dependencies: [showEvidence, open] },
+  );
+
+  const hint = [
+    turn.comparison ? "3 strategies compared" : result.strategy_label,
+    secs(result.seconds),
+    result.answered_from === "document" ? "read the whole document" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  return (
+    <div className="border-t-2 border-dashed border-ink/25 pt-2">
+      <button
+        type="button"
+        onClick={toggle}
+        aria-expanded={open}
+        className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left transition-colors duration-300 hover:bg-pop-yellow/40"
+      >
+        <ChevronRight ref={chevron} size={14} strokeWidth={2.5} className="shrink-0" />
+        <span className="label">How this answer was found</span>
+        <span className="min-w-0 truncate font-mono text-[11px] text-faint">{hint}</span>
+      </button>
+      {open && (
+        <div ref={body} className="overflow-hidden">
+          <div className="mt-2 space-y-2.5 rounded-xl border-2 border-dashed border-ink/30 bg-surface/40 p-3">
+            {result.answered_from === "document" && (
+              <p data-detail className="text-xs text-muted">
+                The top passages from {result.strategy_label} did not answer this, so the answer was found by reading{" "}
+                {result.fallback?.truncated ? "the full pages around them" : "the whole document"}.
+              </p>
+            )}
+            {result.fallback?.error && (
+              <p data-detail className="text-xs text-muted">
+                {result.fallback.error}
+              </p>
+            )}
+            <div data-detail>
+              <Understood result={result} typed={turn.question} />
+            </div>
+            <div data-detail>
+              <Steps result={result} />
+            </div>
+            {turn.comparison && (
+              <div data-detail className="pt-1">
+                <CompareTable rows={turn.comparison} chosen={turn.strategy} />
+              </div>
+            )}
+            <div data-detail>
+              <button
+                type="button"
+                data-press="0"
+                data-color="orange"
+                onClick={() => setShowEvidence(!showEvidence)}
+                className={`label flex items-center gap-2 rounded-lg border-2 border-ink px-2.5 py-1 ${showEvidence ? "bg-ink text-card" : "bg-card"}`}
+                aria-expanded={showEvidence}
+              >
+                <Plus ref={plus} size={13} strokeWidth={3} />
+                Retrieved passages
+              </button>
+              {showEvidence && (
+                <div ref={evidence} className="overflow-hidden pt-2">
+                  <Evidence result={result} />
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animate: boolean; onGrow: () => void }) {
   // The open citation: its number, and the button it was opened from (the bubble anchors there).
   const [cited, setCited] = useState<{ n: number; key: string; anchor: HTMLElement } | null>(null);
   const closeCitation = useCallback(() => setCited(null), []);
@@ -217,7 +334,6 @@ export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animat
 
   const Icon = reply?.kind === "error" ? TriangleAlert : SearchX;
   const root = useRef<HTMLDivElement>(null);
-  const evidence = useRef<HTMLDivElement>(null);
   const hasReply = reply !== null;
   const finished = Boolean(turn.result && done);
 
@@ -251,25 +367,6 @@ export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animat
       tl.from("[data-after] > *", { y: 12, opacity: 0, stagger: 0.07, duration: 0.55 }, "-=0.3");
     },
     { scope: root, dependencies: [finished] },
-  );
-  // The passages toggle's plus turns into a cross.
-  useGSAP(
-    () => {
-      const sign = root.current?.querySelector("[data-plus]");
-      if (!sign) return;
-      if (reducedMotion()) gsap.set(sign, { rotate: showEvidence ? 45 : 0 });
-      else gsap.to(sign, { rotate: showEvidence ? 45 : 0, duration: 0.45, ease: "back.out(2.5)" });
-    },
-    { dependencies: [showEvidence, finished] },
-  );
-  // The retrieved passages unfold.
-  useGSAP(
-    () => {
-      if (!showEvidence || !evidence.current || reducedMotion()) return;
-      gsap.from(evidence.current, { height: 0, opacity: 0, duration: 0.55, ease: "expo.out", clearProps: "height" });
-      gsap.from(evidence.current.querySelectorAll("[data-passage]"), { x: -14, opacity: 0, stagger: 0.04, duration: 0.45, delay: 0.1 });
-    },
-    { dependencies: [showEvidence] },
   );
 
   return (
@@ -350,37 +447,8 @@ export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animat
           )}
 
           {turn.result && done && (
-            <div data-after className="mt-5 space-y-2.5">
-              {turn.result.answered_from === "document" && (
-                <p className="text-xs text-muted">
-                  The top passages from {turn.result.strategy_label} did not answer this, so the answer was found by
-                  reading {turn.result.fallback?.truncated ? "the full pages around them" : "the whole document"}.
-                </p>
-              )}
-              {turn.result.fallback?.error && <p className="text-xs text-muted">{turn.result.fallback.error}</p>}
-              <Understood result={turn.result} typed={turn.question} />
-              <Steps result={turn.result} />
-              {turn.comparison && (
-                <div className="pt-2">
-                  <CompareTable rows={turn.comparison} chosen={turn.strategy} />
-                </div>
-              )}
-              <button
-                type="button"
-                data-press="0"
-                data-color="orange"
-                onClick={() => setShowEvidence(!showEvidence)}
-                className={`label flex items-center gap-2 rounded-lg border-2 border-ink px-2.5 py-1 ${showEvidence ? "bg-ink text-card" : "bg-card"}`}
-                aria-expanded={showEvidence}
-              >
-                <Plus data-plus size={13} strokeWidth={3} />
-                Retrieved passages
-              </button>
-              {showEvidence && (
-                <div ref={evidence} className="overflow-hidden pt-1">
-                  <Evidence result={turn.result} />
-                </div>
-              )}
+            <div data-after className="mt-5">
+              <RetrievalDetails turn={turn} result={turn.result} />
             </div>
           )}
         </div>

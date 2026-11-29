@@ -51,6 +51,8 @@ RENDER_DPI = 150
 MIN_PIXELS = (150, 100)
 # The vision model gains nothing from more pixels than this (longest side).
 MAX_SIDE_PX = 1280
+# A caption can sit below the legend, so look a little further than the label reach.
+CAPTION_REACH_PT = 90.0
 CAPTION_STARTS = ("fig", "figure", "chart", "graph", "plot", "diagram", "exhibit")
 
 
@@ -108,8 +110,9 @@ def _caption(page: Any, rect: pymupdf.Rect) -> str:
             continue
         if x1 < rect.x0 or x0 > rect.x1:
             continue
-        gap = y0 - rect.y1 if y0 >= rect.y1 else rect.y0 - y1
-        if 0 <= gap <= 60 and (best is None or gap < best[0]):
+        # Below the figure (it may start just inside its box), or above it.
+        gap = max(0.0, y0 - rect.y1) if y0 >= rect.y0 + rect.height / 2 else rect.y0 - y1
+        if 0 <= gap <= CAPTION_REACH_PT and (best is None or gap < best[0]):
             best = (gap, line[:240])
     return best[1] if best else ""
 

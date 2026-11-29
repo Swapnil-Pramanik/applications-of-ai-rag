@@ -143,6 +143,20 @@ def test_word_pictures_are_figures_but_icons_are_not(tmp_path: Path) -> None:
     assert len(figures) == 1
 
 
+def test_a_caption_that_starts_inside_the_figure_box_is_found(tmp_path: Path) -> None:
+    """Papers often place "Fig. 1." so close that its block overlaps the plot's box."""
+    doc = pymupdf.open()  # type: ignore[no-untyped-call]
+    page = doc.new_page()
+    page.insert_image(pymupdf.Rect(72, 100, 492, 400), stream=chart_png())  # type: ignore[no-untyped-call]
+    page.insert_text((72, 398), "Fig. 1. Fact recall against mixing level.", fontsize=9)
+    path = tmp_path / "paper.pdf"
+    doc.save(path)
+    with pymupdf.open(path) as opened:  # type: ignore[no-untyped-call]
+        assert (
+            F.pdf_figures(opened, limit=5)[0].caption == "Fig. 1. Fact recall against mixing level."
+        )
+
+
 def test_large_images_are_shrunk_before_they_are_sent() -> None:
     image = Image.open(io.BytesIO(F._to_png(Image.new("RGB", (4000, 1000), "white"))))
     assert max(image.size) == F.MAX_SIDE_PX

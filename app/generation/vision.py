@@ -97,7 +97,10 @@ everything else empty except a short `summary`.
 every point in order. Copy each label exactly. If a value is printed in the chart (on a bar, a \
 point, a slice), copy it and set `approximate` false. If it is not printed, read it off the axis \
 and gridlines as carefully as you can and set `approximate` true. If you cannot read it, use null. \
-For a pie chart, use the slice labels and their values or percentages.
+For a pie chart, use the slice labels and their values or percentages. If the figure has several \
+panels or sub-plots (for example one for recall and one for precision), give every series a name \
+that says which panel it is in, such as "Fact recall - plain" and "Fact precision - plain", and \
+put the panels in `title` ("Fact recall (left) and Fact precision (right)").
 - For a table: one series per column, the row labels as the point labels.
 - For a diagram: write the boxes, labels and how they connect in `text`.
 - `summary`: one or two plain sentences on what it shows (the trend, the largest and smallest, \

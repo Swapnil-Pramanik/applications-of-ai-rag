@@ -32,6 +32,39 @@ def _cells(line: str) -> list[str]:
     return [c.strip() for c in line.strip().strip("|").split("|")]
 
 
+def split_tables(text: str) -> list[str]:
+    """Several Markdown tables written into one block, as one string per table.
+
+    A table starts at a header row followed by a |---| separator row; anything between
+    tables (a blank line, a stray sentence) is dropped. Text with fewer than two tables
+    comes back unchanged.
+    """
+    lines = text.splitlines()
+    is_sep = [
+        "|" in line and all(re.fullmatch(r":?-{2,}:?", c) for c in _cells(line) if c)
+        for line in lines
+    ]
+    starts = [i - 1 for i in range(1, len(lines)) if is_sep[i] and "|" in lines[i - 1]]
+    if len(starts) < 2:
+        return [text]
+    tables = []
+    for n, start in enumerate(starts):
+        end = starts[n + 1] if n + 1 < len(starts) else len(lines)
+        block = [lines[start]] + [line for line in lines[start + 1 : end] if "|" in line]
+        tables.append("\n".join(block))
+    return tables
+
+
+FIGURE_TYPE = re.compile(r"^Figure on page \d+ \((line|bar|pie)\b", re.IGNORECASE)
+
+
+def figure_chart_type(passages: Iterable[str]) -> str | None:
+    """The chart type of the figure passages a block cites ("line", "bar", "pie"), if all
+    of them are figure readings of one type; None otherwise."""
+    kinds = {m.group(1).lower() if (m := FIGURE_TYPE.match(p)) else None for p in passages}
+    return kinds.pop() if len(kinds) == 1 else None
+
+
 def parse_table(text: str) -> tuple[list[str], list[list[str]]] | None:
     """(header, rows) of a Markdown pipe table, or None."""
     lines = [line.strip() for line in text.splitlines() if "|" in line]
