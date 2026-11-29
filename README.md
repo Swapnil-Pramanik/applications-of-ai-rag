@@ -98,7 +98,7 @@ passages in 0.8 s. A single question is an illustration, not a measurement.
 
 | Feature | Status | Where |
 |---|---|---|
-| Notebook UI: ChatGPT-style chat with typed replies, black-and-white design, collapsible Sources and Guide columns, drop-anywhere upload, light + dark | Done | `web/` |
+| Notebook UI: ChatGPT-style chat with typed replies, black-and-white design, collapsible Sources column, settings menu inside the message box, floating summary card, drop-anywhere upload, light + dark | Done | `web/` |
 | Three retrieval strategies in three categories (uninformed / informed / informed + reranked), per selection of sources | Done | `ui/service.py` `STRATEGIES`, `DemoService.retriever` |
 | Answers only from the document, each claim cited; no general-knowledge answers | Done | `app/generation/prompts.py`, `schema.py`, `citations.py` |
 | Conversation memory (last 3 turns) and query planning: follow-ups rewritten, up to 3 searches per question, merged | Done | `app/generation/planner.py`, `DemoService._plan`, `_retrieve` |
@@ -111,10 +111,10 @@ passages in 0.8 s. A single question is an illustration, not a measurement.
 | Table-aware parsing for uploads: ruled PDF tables and Word tables become labelled rows, each prefixed with the table's caption | Done | `app/ingestion/parsers.py` `table_rows(rows, caption)` |
 | OCR for scanned PDF pages and photos (OpenCV clean-up then Tesseract); uploads only | Done | `app/ingestion/ocr.py` |
 | OCR clean-up ablation (CER/WER per step) | Harness done; results TBD (needs phone photos) | `eval/harness/ocr_ablation.py` |
-| Per-source guide: summary (shown in the Guide panel) + 4 LLM-written case-study questions (returned by the API, not shown in the UI since 2026-11-28) | Done | `app/generation/guide.py`, `api/notebook.py` |
+| Per-source guide: summary (shown in the floating summary card) + 4 LLM-written case-study questions (returned by the API, not shown in the UI since 2026-11-28) | Done | `app/generation/guide.py`, `api/notebook.py` |
 | Upload progress bar: bytes sent, then real server progress (page N of M, OCR, model loading, passages indexed) | Done | `app/ingestion` `progress` callbacks, `GET /api/uploads/{id}`, `web/src/components/UploadProgress.tsx` |
 | "Write answers" off switch: retrieval only, no API quota | Done | `DemoService.ask(generate=False)` |
-| Retrieval benchmark (Recall@k, MRR, nDCG, per type) and six-arm ablation; shown in the Guide panel | Done | `eval/harness/`, `GET /api/meta` |
+| Retrieval benchmark (Recall@k, MRR, nDCG, per type) and six-arm ablation; returned by `GET /api/meta` (no longer shown in the UI) | Done | `eval/harness/`, `GET /api/meta` |
 | Chunk size / overlap sweep | Done | `eval/harness/sweep.py` |
 | Abstention gate + threshold calibration | Eval only (the app no longer refuses) | `app/retrieval/confidence.py`, `eval/harness/calibrate.py` |
 
@@ -200,7 +200,7 @@ client implements `StructuredClient.generate(prompt) -> ModelAnswer`.
 │   ├── src/app/               # layout.tsx (fonts), globals.css (colour tokens), page.tsx
 │   ├── src/lib/api.ts         # typed fetch client; types mirror api/schemas.py
 │   ├── src/lib/useTypewriter.ts # typed-out replies (presentational)
-│   ├── src/components/        # Notebook, SourcesPanel, UploadProgress, ChatTurn, CitationBubble, Steps, CompareTable, Evidence, GuidePanel
+│   ├── src/components/        # Notebook, SourcesPanel, UploadProgress, ChatTurn, CitationBubble, Steps, CompareTable, Evidence, SettingsMenu, SummaryCard
 │   └── README.md              # per-file table for the frontend
 ├── eval/
 │   ├── golden_set/            # questions.jsonl (60 verified), adversarial.jsonl (40), README.md
@@ -233,7 +233,7 @@ client implements `StructuredClient.generate(prompt) -> ModelAnswer`.
 | `api/notebook.py` | Sources in upload order, guides written on a background thread, case studies per source | `NotebookService`, `SourceInfo.case_studies`, `OFF_TOPIC_QUESTION` |
 | `api/main.py` | HTTP wrapper; validates strategy, file type and size (20 MB); tracks upload progress | `create_app(notebook=None)`, `app`, `UploadTracker`, `UploadProgressOut` |
 | `api/schemas.py` | Turn results into JSON the frontend only has to draw | `QueryRequest`, `QueryResponse`, `FallbackOut`, `MetaResponse`, `to_response`, `load_benchmark` |
-| `web/` | Draw the notebook. No retrieval or answer logic | `Notebook`, `ChatTurn`, `Steps`, `CompareTable`, `GuidePanel` (see `web/README.md`) |
+| `web/` | Draw the notebook. No retrieval or answer logic | `Notebook`, `ChatTurn`, `SettingsMenu`, `SummaryCard`, `Steps`, `CompareTable` (see `web/README.md`) |
 
 ## Request flow
 
@@ -345,7 +345,9 @@ without ruling lines are not detected as tables (their text is still read, cell 
 ## Design system
 
 Chat-first and black-and-white only: white page (near-black in dark mode), greys, Inter, hairline
-borders; status shown by icons, weight and labels, never colour. Replies are typed out client-side
+borders; status shown by icons, weight and labels, never colour. Two areas: the Sources column and
+the chat; settings open from a sliders icon inside the message box, and the source summary floats
+in a rounded card in the top-right corner. Replies are typed out client-side
 (`web/src/lib/useTypewriter.ts`). Colour tokens are CSS variables in `web/src/app/globals.css`
 (`--bg`, `--surface`, `--ink`, `--muted`, `--faint`, `--line`, `--accent`, `--accent-soft`,
 `--good`, `--warn`, `--bad`) exposed to Tailwind as `bg-bg`, `text-muted`, etc. Details in

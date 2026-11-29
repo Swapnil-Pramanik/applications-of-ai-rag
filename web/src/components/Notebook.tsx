@@ -1,11 +1,12 @@
 "use client";
 
-import { ArrowUp, PanelLeft, PanelRight, SquarePen, Upload } from "lucide-react";
+import { ArrowUp, PanelLeft, SquarePen, Upload } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import ChatTurn, { type Turn } from "@/components/ChatTurn";
-import GuidePanel from "@/components/GuidePanel";
+import SettingsMenu from "@/components/SettingsMenu";
 import SourcesPanel from "@/components/SourcesPanel";
+import SummaryCard from "@/components/SummaryCard";
 import UploadProgress, { type Upload as UploadState } from "@/components/UploadProgress";
 import {
   addSource,
@@ -27,32 +28,26 @@ const DESKTOP = "(min-width: 1024px)";
  * On desktop it is a real column that pushes the chat; on phones it slides over it.
  */
 function SidePanel({
-  side,
   title,
   open,
   onToggle,
   children,
 }: {
-  side: "left" | "right";
   title: string;
   open: boolean | null;
   onToggle: () => void;
   children: React.ReactNode;
 }) {
-  const left = side === "left";
   const state =
     open === null
-      ? `${left ? "-translate-x-full" : "translate-x-full"} lg:translate-x-0 lg:w-72`
+      ? "-translate-x-full lg:translate-x-0 lg:w-72"
       : open
         ? "translate-x-0 lg:w-72"
-        : `${left ? "-translate-x-full" : "translate-x-full"} lg:translate-x-0 lg:w-0 lg:border-transparent`;
-  const Icon = left ? PanelLeft : PanelRight;
+        : "-translate-x-full lg:translate-x-0 lg:w-0 lg:border-transparent";
   return (
     <aside
       aria-label={title}
-      className={`fixed top-0 bottom-0 z-30 w-72 overflow-hidden border-line bg-bg transition-all duration-300 ease-out lg:relative lg:z-auto lg:shrink-0 ${
-        left ? "left-0 border-r" : "right-0 border-l"
-      } ${state}`}
+      className={`fixed top-0 bottom-0 left-0 z-30 w-72 overflow-hidden border-r border-line bg-bg transition-all duration-300 ease-out lg:relative lg:z-auto lg:shrink-0 ${state}`}
     >
       <div className="flex h-full w-72 flex-col">
         <div className="flex h-14 shrink-0 items-center justify-between px-4">
@@ -64,7 +59,7 @@ function SidePanel({
             aria-label={`Collapse ${title}`}
             title={`Collapse ${title}`}
           >
-            <Icon size={17} />
+            <PanelLeft size={17} />
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">{children}</div>
@@ -86,7 +81,6 @@ export default function Notebook() {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [question, setQuestion] = useState("");
   const [sourcesOpen, setSourcesOpen] = useState<boolean | null>(null);
-  const [guideOpen, setGuideOpen] = useState<boolean | null>(null);
   const [dragging, setDragging] = useState(false);
   const nextId = useRef(1);
   const scroller = useRef<HTMLDivElement>(null);
@@ -246,7 +240,7 @@ export default function Notebook() {
         }}
       />
 
-      <SidePanel side="left" title="Sources" open={sourcesOpen} onToggle={toggle(sourcesOpen, setSourcesOpen)}>
+      <SidePanel title="Sources" open={sourcesOpen} onToggle={toggle(sourcesOpen, setSourcesOpen)}>
         <SourcesPanel
           sources={sources}
           selected={selected}
@@ -263,7 +257,8 @@ export default function Notebook() {
         />
       </SidePanel>
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="relative flex min-w-0 flex-1 flex-col">
+        <SummaryCard sources={selectedSources} />
         <header className="flex h-14 shrink-0 items-center justify-between px-3">
           <div className="flex items-center gap-1">
             <button
@@ -289,15 +284,6 @@ export default function Notebook() {
                 <SquarePen size={17} />
               </button>
             )}
-            <button
-              type="button"
-              onClick={toggle(guideOpen, setGuideOpen)}
-              className={`rounded-lg p-2 text-muted hover:bg-surface hover:text-ink ${guideOpen === null ? "lg:hidden" : guideOpen ? "hidden" : ""}`}
-              aria-label="Show guide"
-              title="Show guide"
-            >
-              <PanelRight size={17} />
-            </button>
           </div>
         </header>
 
@@ -369,7 +355,7 @@ export default function Notebook() {
                 e.preventDefault();
                 run(question);
               }}
-              className="flex items-end gap-2 rounded-3xl border border-line bg-surface py-2 pr-2 pl-5 transition-colors focus-within:border-faint"
+              className="flex items-end gap-1 rounded-3xl border border-line bg-surface py-2 pr-2 pl-5 transition-colors focus-within:border-faint"
             >
               <textarea
                 ref={textarea}
@@ -397,6 +383,15 @@ export default function Notebook() {
                 className="max-h-[200px] min-w-0 flex-1 resize-none bg-transparent py-1.5 leading-6 outline-none placeholder:text-faint"
                 aria-label="Your question"
               />
+              <SettingsMenu
+                meta={meta}
+                strategy={strategy}
+                generate={generate}
+                compare={compare}
+                onStrategy={setStrategy}
+                onGenerate={setGenerate}
+                onCompare={setCompare}
+              />
               <button
                 type="submit"
                 disabled={!canAsk || !question.trim()}
@@ -413,18 +408,6 @@ export default function Notebook() {
         </footer>
       </div>
 
-      <SidePanel side="right" title="Guide" open={guideOpen} onToggle={toggle(guideOpen, setGuideOpen)}>
-        <GuidePanel
-          meta={meta}
-          guides={selectedSources}
-          strategy={strategy}
-          generate={generate}
-          compare={compare}
-          onStrategy={setStrategy}
-          onGenerate={setGenerate}
-          onCompare={setCompare}
-        />
-      </SidePanel>
     </div>
   );
 }
