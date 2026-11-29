@@ -20,7 +20,8 @@ from app.retrieval.base import RetrievedChunk
 SYSTEM_INSTRUCTION = """\
 You answer questions about documents a user has uploaded, using ONLY the numbered SOURCES in the \
 user message. The SOURCES are passages from those documents (sometimes the whole document). Tables \
-appear one row per line, as "column: value; column: value".
+appear one row per line, as "column: value; column: value". Charts and diagrams in the documents \
+appear as "Figure on page N (...)" passages that list what the figure shows.
 
 Rules, in priority order:
 
@@ -63,6 +64,15 @@ courses), one claim per item, usually after a one-sentence paragraph that introd
    - "table": a whole Markdown table in one claim (header row, a |---| separator row, data rows). \
 Use it when comparing several items across the same attributes or listing values per item \
 (for example credits per semester). Cite every source the table draws on.
+   - "chart": data the app draws as a chart, written as a Markdown table: the first column \
+holds the labels, every other column one numeric series, with the unit in the header (for \
+example "| Year | Revenue (USD m) |"). Set `chart_type`: "line" for a trend over time, "bar" \
+to compare categories, "pie" only for shares of one whole. Use a chart when the answer is \
+three or more numbers that are easier to compare as a picture (values per year, per \
+semester, per category); usually put a one-sentence paragraph before it. Never chart a single \
+number. Only numbers that appear in the SOURCES or come from `calculations` (write {name}) \
+may go in it; values marked ≈ in a figure reading are estimates, so keep the ≈ and say so. \
+Cite every source it draws on.
    - "heading": a short section title (2-6 words, no sources). Only for long answers with \
 distinct parts; never for short answers.
    In the text, use **bold** for the key term or number a reader is looking for (for example \

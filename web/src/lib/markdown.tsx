@@ -105,7 +105,7 @@ export function parseTable(text: string): Table | null {
   const width = header.length;
   const padded = rows.map((r) => Array.from({ length: width }, (_, i) => r[i] ?? ""));
   const numeric = header.map((_, i) =>
-    padded.every((r) => /^[-+]?[\d,.]+\s*%?$/.test(r[i].replace(/\*/g, "")) || r[i] === ""),
+    padded.every((r) => /^[-+]?[\d,.]+\s*%?$/.test(r[i].replace(/[*≈~]/g, "")) || r[i] === ""),
   );
   return { header, rows: padded, numeric };
 }

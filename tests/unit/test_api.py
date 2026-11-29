@@ -121,8 +121,9 @@ def test_answers_come_only_from_the_selected_source(client: TestClient) -> None:
     assert data["status"] == "found"
     assert {p["source_filename"] for p in data["passages"]} == {"notes.txt"}  # type: ignore[attr-defined]
     assert data["sources"][0]["title"] == "notes.txt"  # type: ignore[index]
-    # Each claim says how to lay it out (paragraph, bullet, numbered, table or heading).
+    # Each claim says how to lay it out (paragraph, bullet, numbered, table, chart or heading).
     assert data["claims"][0]["kind"] == "paragraph"  # type: ignore[index]
+    assert data["claims"][0]["chart_type"] is None  # type: ignore[index]
 
 
 def test_step_timings_are_reported(client: TestClient) -> None:
@@ -190,6 +191,7 @@ def test_a_photo_of_a_page_is_read_by_ocr(client: TestClient) -> None:
     source = add(client, ("page.png", png.tobytes(), "image/png"))
     assert source["ocr_pages"] == 1 and source["chunks"] >= 1
     assert add(client)["ocr_pages"] == 0  # a text file is not OCR'd
+    assert source["figures"] == 0  # no vision reader in tests
 
 
 def test_the_conversation_is_accepted_and_the_plan_returned(client: TestClient) -> None:

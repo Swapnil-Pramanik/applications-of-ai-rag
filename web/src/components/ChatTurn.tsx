@@ -38,7 +38,12 @@ function replyFor(turn: Turn): Reply | null {
   if (turn.error) return { kind: "error", lead: "Something went wrong.", segments: [{ text: turn.error, sources: [] }] };
   const r = turn.result;
   if (!r) return null;
-  const claims: Segment[] = r.claims.map((c) => ({ text: c.text, sources: c.sources, kind: c.kind }));
+  const claims: Segment[] = r.claims.map((c) => ({
+    text: c.text,
+    sources: c.sources,
+    kind: c.kind,
+    chartType: c.chart_type ?? undefined,
+  }));
   if (r.status === "found") return { kind: "answer", segments: claims };
   if (r.status === "partial") {
     return {

@@ -19,6 +19,11 @@ with the column names repeated: "Module: I; Topics: Search ...; Lecture hours: 1
 Every row then makes sense on its own, even when a chunk boundary splits the
 table. DOCX tables (which the paragraph reader used to drop entirely) are
 written the same way.
+
+**Figures.** With a `figures` reader (uploads only), charts, graphs and diagrams
+are found (`app/ingestion/figures.py`) and read by it (the vision model), and
+each reading is added as an extra `PageContent` with the figure's page number,
+right after that page, so it is chunked, searched and cited like the text.
 """
 
 from __future__ import annotations
@@ -34,10 +39,14 @@ import pymupdf
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 
+from app.core.config import settings
+from app.ingestion import figures as figure_finder
 from app.ingestion import ocr as ocr_engine
+from app.ingestion.figures import Figure, FigureReader
 
 # Upload progress: called as progress(stage, done, total). Stages used here:
-# "reading" (text layer, per page) and "ocr" (scanned pages, per page).
+# "reading" (text layer, per page), "ocr" (scanned pages, per page) and
+# "figures" (charts and diagrams read by the vision model, per figure).
 Progress = Callable[[str, int, int], None]
 
 
@@ -50,6 +59,7 @@ class PageContent:
     page_number: int  # 1-indexed
     text: str
     ocr: bool = False  # True when the text was read from an image, not a text layer
+    figure: bool = False  # True when the text is a reading of a chart or diagram
 
 
 # A PDF page with less text than this is treated as a scan and OCR'd (when OCR
@@ -143,8 +153,39 @@ def _page_text_with_tables(page: Any) -> str:
     return "\n".join(text for _, _, text in sorted(items) if text)
 
 
+def read_figures(
+    pages: list[PageContent],
+    figures: list[Figure],
+    reader: FigureReader,
+    progress: Progress = _no_progress,
+) -> list[PageContent]:
+    """`pages` with each figure's reading inserted right after its page."""
+    readings: dict[int, list[PageContent]] = {}
+    for done, figure in enumerate(figures):
+        progress("figures", done, len(figures))
+        text = reader.read(figure)
+        if text:
+            readings.setdefault(figure.page_number, []).append(
+                PageContent(page_number=figure.page_number, text=text, figure=True)
+            )
+    if figures:
+        progress("figures", len(figures), len(figures))
+    merged: list[PageContent] = []
+    for page in pages:
+        merged.append(page)
+        merged.extend(readings.pop(page.page_number, []))
+    for rest in readings.values():  # a figure on a page with no text entry
+        merged.extend(rest)
+    return merged
+
+
 def parse_pdf(
-    path: Path, *, ocr: bool = False, tables: bool = False, progress: Progress = _no_progress
+    path: Path,
+    *,
+    ocr: bool = False,
+    tables: bool = False,
+    progress: Progress = _no_progress,
+    figures: FigureReader | None = None,
 ) -> list[PageContent]:
     pages = []
     with pymupdf.open(path) as doc:  # type: ignore[no-untyped-call]  # pymupdf untyped
@@ -167,6 +208,13 @@ def parse_pdf(
                 pages.append(PageContent(page_number=i + 1, text=text, ocr=True))
             else:
                 pages.append(PageContent(page_number=i + 1, text=text))
+        if figures is not None:
+            found = figure_finder.pdf_figures(
+                doc,
+                skip_pages={i + 1 for i in scanned} if ocr else set(),
+                limit=settings.max_figures_per_file,
+            )
+            pages = read_figures(pages, found, figures, progress)
     return pages
 
 
@@ -205,12 +253,30 @@ _PARSERS = {
 }
 
 
+def _file_figures(path: Path) -> list[Figure]:
+    """Candidate figures in a non-PDF upload: Word pictures, or the image itself."""
+    suffix = path.suffix.lower()
+    if suffix == ".docx":
+        return figure_finder.docx_figures(
+            docx.Document(str(path)), limit=settings.max_figures_per_file
+        )
+    if suffix in {".png", ".jpg", ".jpeg"}:
+        return [figure_finder.image_figure(path)]
+    return []
+
+
 def parse_document(
-    path: Path, *, ocr: bool = False, tables: bool = False, progress: Progress = _no_progress
+    path: Path,
+    *,
+    ocr: bool = False,
+    tables: bool = False,
+    progress: Progress = _no_progress,
+    figures: FigureReader | None = None,
 ) -> list[PageContent]:
+    """Parse one file. `figures` (uploads only) reads charts and diagrams too."""
     suffix = path.suffix.lower()
     if suffix == ".pdf":
-        return parse_pdf(path, ocr=ocr, tables=tables, progress=progress)
+        return parse_pdf(path, ocr=ocr, tables=tables, progress=progress, figures=figures)
     parser = _PARSERS.get(suffix)
     if parser is None:
         raise UnsupportedFormatError(
@@ -219,4 +285,6 @@ def parse_document(
     progress("ocr" if parser is parse_image else "reading", 0, 1)
     pages = parser(path)
     progress("reading", 1, 1)
+    if figures is not None:
+        pages = read_figures(pages, _file_figures(path), figures, progress)
     return pages

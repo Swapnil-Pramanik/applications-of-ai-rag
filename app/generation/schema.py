@@ -28,7 +28,8 @@ from pydantic import BaseModel, Field
 from app.generation.calculator import Calculation
 from app.retrieval.base import RetrievedChunk
 
-BlockKind = Literal["paragraph", "heading", "bullet", "numbered", "table"]
+BlockKind = Literal["paragraph", "heading", "bullet", "numbered", "table", "chart"]
+ChartType = Literal["bar", "line", "pie"]
 
 
 class ModelClaim(BaseModel):
@@ -36,7 +37,8 @@ class ModelClaim(BaseModel):
 
     `kind` lets an answer be more than a stack of paragraphs: consecutive
     `bullet`/`numbered` blocks become one list, a `table` holds a Markdown
-    table, and a `heading` titles the blocks under it. Every kind except
+    table, a `chart` holds a Markdown table the app draws as a chart (checked by
+    `charts.py` first), and a `heading` titles the blocks under it. Every kind except
     `heading` is a factual claim and needs its own sources; a heading states
     no fact, so it needs none.
     """
@@ -46,7 +48,9 @@ class ModelClaim(BaseModel):
         description=(
             "paragraph: one or two sentences. bullet: one item of an unordered list. "
             "numbered: one step of an ordered list. table: a whole Markdown table (header row, "
-            "separator row, data rows). heading: a short section title (no sources needed)."
+            "separator row, data rows). chart: a Markdown table to draw as a chart (first "
+            "column labels, other columns numbers). heading: a short section title (no "
+            "sources needed)."
         ),
     )
     text: str = Field(
@@ -58,6 +62,10 @@ class ModelClaim(BaseModel):
     source_ids: list[int] = Field(
         default_factory=list,
         description="1-based numbers of the sources supporting this claim, from the SOURCES block.",
+    )
+    chart_type: ChartType = Field(
+        default="bar",
+        description="Only for kind chart: bar (categories), line (trend over time), pie (shares).",
     )
 
 
@@ -140,6 +148,7 @@ class Claim:
     text: str
     citations: tuple[Citation, ...]
     kind: BlockKind = "paragraph"
+    chart_type: ChartType | None = None  # set only for kind "chart"
 
 
 @dataclass(frozen=True)

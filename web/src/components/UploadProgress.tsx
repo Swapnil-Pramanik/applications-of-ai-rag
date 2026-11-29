@@ -17,8 +17,9 @@ export interface Upload {
 
 /**
  * Overall progress (0..1) and a label. Sending the bytes is the first 10%; reading
- * pages (or OCR) is the next 45%; indexing passages is the last 45%. Model loading
- * (first upload only) holds the bar where it is.
+ * pages (or OCR) is the next 30%; reading charts and diagrams (vision model) the next
+ * 15%; indexing passages is the last 45%. Model loading (first upload only) holds the
+ * bar where it is.
  */
 export function describe(upload: Upload): { fraction: number; label: string; busy: boolean } {
   const s = upload.server;
@@ -31,14 +32,20 @@ export function describe(upload: Upload): { fraction: number; label: string; bus
       return { fraction: 0.1, label: "Opening the file…", busy: true };
     case "reading":
       return {
-        fraction: 0.1 + 0.45 * part(s.done, s.total),
+        fraction: 0.1 + 0.3 * part(s.done, s.total),
         label: s.total > 1 ? `Reading page ${s.done} of ${s.total}` : "Reading the file…",
         busy: false,
       };
     case "ocr":
       return {
-        fraction: 0.1 + 0.45 * part(s.done, s.total),
+        fraction: 0.1 + 0.3 * part(s.done, s.total),
         label: `Reading scanned page ${Math.min(s.done + 1, s.total)} of ${s.total} (OCR)`,
+        busy: false,
+      };
+    case "figures":
+      return {
+        fraction: 0.4 + 0.15 * part(s.done, s.total),
+        label: `Reading chart ${Math.min(s.done + 1, s.total)} of ${s.total} (vision model)`,
         busy: false,
       };
     case "loading_models":

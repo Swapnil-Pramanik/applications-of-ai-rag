@@ -44,6 +44,20 @@ table is repeated on every row (`Semester: II | … Total Credits; Credit: 24`),
 which table it belongs to when chunking separates it from the heading. Word tables (previously dropped
 entirely) are handled the same way. Scanned pages and photos are read by OCR.
 
+**Charts and graphs.** The text layer says nothing about a chart. Uploads find the figures in a
+file (pictures and vector-drawn charts in PDFs, pictures in Word files, a photo itself; logos,
+page scans and real ruled tables are skipped) and send each to a vision model,
+`qwen/qwen3.8-27b` on Groq, which returns its type, title, axes and every data point. That
+becomes a passage (`Figure on page 2 (line chart): … Accuracy (%): Epoch 1 = ≈62; …`) that is
+searched and cited like text. Values printed on the chart are copied; values read off the axis
+are marked ≈; unreadable ones are left out. If the vision call fails, Tesseract reads the
+figure's printed text instead. Up to 15 figures per file (~2k tokens each, a separate quota).
+Answers can in turn **draw charts**: a `chart` block is a table the UI draws as a bar, line or
+pie chart, but only if every number in it is in the passages it cites or comes from the
+calculator; otherwise it is shown as a table. Tested 2026-11-29 on two generated charts (a bar
+chart with printed values and a two-series line chart without): every value read correctly.
+Not yet measured on real scanned or dense figures.
+
 **Nothing is trained or fine-tuned.** The embedding model, the cross-encoder and the LLM are used
 as-is. The 18 ML papers in `data/papers/` are not training data: they are the **benchmark** the
 strategies are measured on (60 hand-verified questions, below). The app never shows them.
@@ -104,13 +118,15 @@ passages in 0.8 s. A single question is an illustration, not a measurement.
 | Conversation memory (last 3 turns) and query planning: follow-ups rewritten, up to 3 searches per question, merged | Done | `app/generation/planner.py`, `DemoService._plan`, `_retrieve` |
 | Reasoning over sources: sums, comparisons, percentages, with working and citations | Done | `app/generation/prompts.py` rule 2 |
 | Second pass when the top passages miss: whole document (≤8k chars), or for long files the full pages of the first passages (best runs of consecutive pages + neighbours), then best-ranked passages | Done | `DemoService.ask`, `document_passages`, `_pages_to_read` |
-| Chat-style answer formatting: each claim has a `kind` (paragraph, heading, bullet, numbered, table) and may use **bold**, *italic* and `code`; the UI renders real lists, headings and tables, typed out, with citations per block | Done | `ModelClaim.kind`, `prompts.py` rule 7, `web/src/components/AnswerBody.tsx` |
+| Chat-style answer formatting: each claim has a `kind` (paragraph, heading, bullet, numbered, table, chart) and may use **bold**, *italic* and `code`; the UI renders real lists, headings and tables, typed out, with citations per block | Done | `ModelClaim.kind`, `prompts.py` rule 7, `web/src/components/AnswerBody.tsx` |
 | Calculator tool: the model writes named expressions, the app computes them exactly (`ast`, + - * / only) and fills `{name}` into the answer; working shown under the answer | Done | `app/generation/calculator.py`, `ModelAnswer.calculations` |
 | Citation bubble: clicking a footnote number opens the full quoted passage next to it | Done | `web/src/components/CitationBubble.tsx` |
 | Step timings per answer (retrieve / answer / whole-document read / total); rate-limit waits shown apart | Done | `DemoResult`, `web/src/components/Steps.tsx` |
 | Compare all three strategies on one question | Done | `web/src/components/CompareTable.tsx`, `Notebook.tsx` |
 | Table-aware parsing for uploads: ruled PDF tables and Word tables become labelled rows, each prefixed with the table's caption | Done | `app/ingestion/parsers.py` `table_rows(rows, caption)` |
 | OCR for scanned PDF pages and photos (OpenCV clean-up then Tesseract); uploads only | Done | `app/ingestion/ocr.py` |
+| Chart and diagram reading for uploads: figures found in PDFs/Word/photos, read by a vision model (Groq `qwen/qwen3.8-27b`) into cited passages; estimates marked ≈; Tesseract fallback | Done | `app/ingestion/figures.py`, `app/generation/vision.py` |
+| Answer charts: bar, line or pie drawn from a `chart` block, only when every number is in the cited passages or the calculator (else shown as a table); hover for values, "Table" toggle | Done | `app/generation/charts.py`, `citations.chart_or_table`, `web/src/components/AnswerChart.tsx` |
 | OCR clean-up ablation (CER/WER per step) | Harness done; results TBD (needs phone photos) | `eval/harness/ocr_ablation.py` |
 | Per-source guide: summary (shown in the floating summary card) + 4 LLM-written case-study questions (returned by the API, not shown in the UI since 2026-11-28) | Done | `app/generation/guide.py`, `api/notebook.py` |
 | Upload progress bar: bytes sent, then real server progress (page N of M, OCR, model loading, passages indexed) | Done | `app/ingestion` `progress` callbacks, `GET /api/uploads/{id}`, `web/src/components/UploadProgress.tsx` |
@@ -151,7 +167,8 @@ passages in 0.8 s. A single question is an illustration, not a measurement.
                                                 └─ app/generation/guide.py (1 LLM call per upload)
  eval/harness: golden questions ─▶ same retrievers ─▶ Recall@k / MRR / nDCG ─▶ eval/results/
 
- * parse, for uploads: ruled tables ─▶ "column: value; ..." rows; scanned pages/photos ─▶ OCR
+ * parse, for uploads: ruled tables ─▶ "column: value; ..." rows; scanned pages/photos ─▶ OCR;
+   charts/diagrams ─▶ vision model (Groq qwen3.8-27b) ─▶ "Figure on page N (...)" passages
 ```
 
 Layers talk only through small interfaces: every retriever implements
@@ -169,6 +186,7 @@ client implements `StructuredClient.generate(prompt) -> ModelAnswer`.
 │   ├── ingestion/
 │   │   ├── parsers.py         # PDF/DOCX/TXT/MD/PNG/JPG -> pages; tables + OCR opt-in (uploads)
 │   │   ├── ocr.py             # OpenCV clean-up steps + Tesseract call
+│   │   ├── figures.py         # find charts/diagrams (PDF pictures + vector clusters, Word pictures, photos) as PNGs
 │   │   ├── chunker.py         # recursive character splitter with overlap
 │   │   ├── embedder.py        # sentence-transformers BGE wrapper (normalised vectors)
 │   │   ├── index_builder.py   # FAISS IndexFlatIP build / save / load / search
@@ -190,7 +208,9 @@ client implements `StructuredClient.generate(prompt) -> ModelAnswer`.
 │       ├── llm.py             # picks the provider from LLM_PROVIDER; model label for the UI
 │       ├── guide.py           # per-upload summary + case-study questions (one LLM call)
 │       ├── calculator.py      # the model's named arithmetic expressions, evaluated exactly (ast, no eval)
-│       └── citations.py       # resolve cited numbers; drop uncited claims; strip model markers; fill in calculations
+│       ├── vision.py          # read a figure with the vision model -> FigureReading -> passage; OCR fallback
+│       ├── charts.py          # chart blocks: parse the table, check every number is in the cited passages
+│       └── citations.py       # resolve cited numbers; drop uncited claims; strip model markers; fill in calculations; chart or table
 ├── api/
 │   ├── main.py                # FastAPI app: health, meta, sources (list/add/remove), query
 │   ├── notebook.py            # NotebookService: sources + background guides over DemoService
@@ -227,9 +247,9 @@ client implements `StructuredClient.generate(prompt) -> ModelAnswer`.
 | Layer | Responsibility | Key types / functions |
 |---|---|---|
 | `app/core` | Configuration and the benchmark corpus list | `Settings`, `settings`, `CORPUS` |
-| `app/ingestion` | Turn files into embedded chunks; tables as labelled rows; OCR; upload progress callbacks | `parse_document(path, ocr=False, tables=False, progress=...)`, `Progress`, `table_rows`, `chunk_pages`, `Embedder.loaded`, `ingest_document(..., pages=None, progress=None)` |
+| `app/ingestion` | Turn files into embedded chunks; tables as labelled rows; OCR; figures found for the vision model; upload progress callbacks | `parse_document(path, ocr=False, tables=False, progress=..., figures=None)`, `FigureReader`, `Figure`, `pdf_figures`, `docx_figures`, `read_figures`, `Progress`, `table_rows`, `chunk_pages`, `Embedder.loaded`, `ingest_document(..., pages=None, progress=None)` |
 | `app/retrieval` | Rank passages for a question | `SparseRetriever`, `DenseRetriever`, `HybridRetriever`, `RerankingRetriever`, `Reranker` |
-| `app/generation` | Query planning, cited answers from the configured LLM, citation checks, per-upload guides | `QueryPlan`, `build_plan_prompt`, `planner_client`, `generate_answer(..., history)`, `assemble`, `Answer`, `ModelAnswer`, `Exchange`, `GroqClient`, `GeminiClient`, `GenerationUnavailableError`, `SourceGuide` |
+| `app/generation` | Query planning, cited answers from the configured LLM, citation checks, per-upload guides | `QueryPlan`, `build_plan_prompt`, `planner_client`, `generate_answer(..., history)`, `assemble`, `Answer`, `ModelAnswer`, `Exchange`, `GroqClient`, `GeminiClient`, `GenerationUnavailableError`, `SourceGuide`, `VisionFigureReader`, `GroqVisionClient`, `FigureReading`, `figure_passage`, `chart_data`, `is_grounded` |
 | `eval/harness` | Measure retrieval, sweep chunking, calibrate the (eval-only) gate, OCR ablation; `EvalCorpus` also holds the notebook's chunks | `load_corpus`, `EvalCorpus.empty/subset/build_retriever(strategy, embedder=...)`, `run`, `sweep` |
 | `ui/service.py` | The three strategies; retrievers per (strategy, selected sources); plan → retrieve (every search, merged) → answer → whole-document fallback; step timings; rate-limit waits outside the timings | `STRATEGIES`, `DemoService.ask(question, strategy, generate, sources, history) -> DemoResult`, `_plan` (cached), `_retrieve`, `document_passages`, `Fallback`, `add_document`, `remove_document` |
 | `api/notebook.py` | Sources in upload order, guides written on a background thread, case studies per source | `NotebookService`, `SourceInfo.case_studies`, `OFF_TOPIC_QUESTION` |
@@ -242,13 +262,16 @@ client implements `StructuredClient.generate(prompt) -> ModelAnswer`.
 **Notebook** (`make api` + `make web`):
 
 1. The API starts with an empty notebook: `NotebookService(DemoService(EvalCorpus.empty()))`.
-2. **Add source:** `POST /api/sources?upload_id=…` (multipart `file`): parsed once with OCR and
-   table detection on (`parse_document(path, ocr=True, tables=True)`), chunked (600/90) and
+2. **Add source:** `POST /api/sources?upload_id=…` (multipart `file`): parsed once with OCR,
+   table detection and figure reading on (`parse_document(path, ocr=True, tables=True,
+   figures=VisionFigureReader())`; each figure's reading is added as a passage right after its
+   page; up to 15 figures, a 429 with a short `retry-after` is waited out), chunked (600/90) and
    embedded in batches of 32. Every step calls `progress(stage, done, total)` (`reading` per page,
-   `ocr` per scanned page, `loading_models` on a cold embedder, `indexing` per batch, `finishing`
+   `ocr` per scanned page, `figures` per chart read, `loading_models` on a cold embedder, `indexing` per batch, `finishing`
    while the reranker loads); the API keeps the latest value per `upload_id` in an
    `UploadTracker`, and the browser polls `GET /api/uploads/{upload_id}` every 350 ms while the
-   POST is open. The bar is 10% bytes sent (XHR upload events), 45% reading, 45% indexing.
+   POST is open. The bar is 10% bytes sent (XHR upload events), 30% reading, 15% charts, 45%
+   indexing.
    The first upload also loads the cross-encoder (~10 s once), so the first reranked question does
    not count model loading as retrieval time. The response returns with `guide_status: "pending"`.
 3. **Guide:** on a background thread, the LLM reads the start of the document (16k characters on
@@ -268,9 +291,11 @@ client implements `StructuredClient.generate(prompt) -> ModelAnswer`.
      context only, allowed to compute from cited numbers, with `evidence` found / partial /
      not_found. `citations.py` maps cited numbers to real passages and removes uncited claims
      (downgrading found to partial, or to not_found if nothing is left). Each claim is a
-     layout block (`kind`: paragraph, heading, bullet, numbered or table) so the UI can show
-     lists, tables and sections; headings are the one kind that needs no citation, and a
-     heading left with nothing under it is removed.
+     layout block (`kind`: paragraph, heading, bullet, numbered, table or chart) so the UI can
+     show lists, tables, charts and sections; headings are the one kind that needs no citation,
+     and a heading left with nothing under it is removed. A `chart` (a table plus `chart_type`
+     bar/line/pie) is kept as a chart only if every number in it appears in its cited passages
+     (half-up rounding allowed) or in the calculator's results; otherwise it becomes a table.
    - If evidence is not `found` and the document has passages the first call did not see, the LLM
      is asked again with `document_passages` (whole document up to 8k chars; for a long document,
      the full pages of the first passages: consecutive pages grouped into runs, runs ranked by
@@ -300,10 +325,10 @@ measured numbers, builds the same retrievers, and scores them against the golden
   `build_retriever(strategy, candidate_k=None, reranker=None, embedder=None)`.
 - `Strategy` (`ui/service.py`): `key` (an eval strategy name), `label`, `family`
   (`uninformed | informed | reranked`), `family_label`, `blurb`.
-- `ModelAnswer` (LLM output): `evidence, claims[{kind, text, source_ids}], missing,
+- `ModelAnswer` (LLM output): `evidence, claims[{kind, text, source_ids, chart_type}], missing,
   calculations[{name, expression}]`. No field for the model's own knowledge.
 - `Calculation` (`app/generation/calculator.py`): `name, expression, value | None, error`, `shown`.
-- `Answer`: `evidence, claims (kind, text) → Citation(source_filename, page_number, chunk_index, quote ≤800
+- `Answer`: `evidence, claims (kind, text, chart_type) → Citation(source_filename, page_number, chunk_index, quote ≤800
   chars), missing, calculations, dropped_source_ids`.
 - `DemoResult`: `question, strategy, retrieved, answer | None, error | None, retrieval_seconds,
   answer_seconds, fallback: Fallback | None, seconds, waited_seconds, standalone_question,
@@ -315,7 +340,11 @@ measured numbers, builds the same retrievers, and scores them against the golden
   (`any | all`), spans of `(source pdf, page, verbatim quote)`.
 - `SourceGuide`: `summary, fact_question, comparison_question, multi_hop_question,
   not_in_document_question`. LLM suggestions, **not** verified labels: never used for a metric.
-- `PageContent`: `page_number, text, ocr`.
+- `PageContent`: `page_number, text, ocr, figure` (`figure`: a vision reading of a chart).
+- `Figure` (`app/ingestion/figures.py`): `page_number, png, caption`.
+- `FigureReading` (vision output, `app/generation/vision.py`): `kind (chart | diagram | table |
+  photo | other), chart_type, title, x_axis, y_axis, series[{name, points[{label, value | None,
+  approximate}]}], text, summary`. Photos and logos produce no passage.
 - `QueryResponse` / `SourceOut` / `MetaResponse` (`api/schemas.py`): the JSON the frontend draws.
 
 ## External services and data
@@ -324,6 +353,7 @@ measured numbers, builds the same retrievers, and scores them against the golden
 |---|---|---|
 | **Groq** (`openai/gpt-oss-120b`, reasoning effort low): default | per question: 1 small planning call + 1 answer call (+1 whole-document call on a miss); 1 guide call per upload | free tier: ~1,000 requests/day, **8,000 tokens/min and 200,000 tokens/day**. Planning ~1k tokens, a passages call ~3k, a second-pass call ~4k, so a question costs 4–8k tokens: roughly **25–40 questions a day**, and back-to-back questions often wait (shown, not counted). When the daily allowance runs out the reply says so and how long until it frees up |
 | Google Gemini (`gemini-3.6-flash`): `LLM_PROVIDER=gemini` | same | free tier: **20 requests/day** |
+| **Groq vision** (`qwen/qwen3.8-27b`, the only Groq model that takes images): uploads only | 1 call per figure, up to 15 per file; image sent as a base64 PNG (≤1280 px) | its own free-tier quota: **8,000 tokens/min, 1,000 requests/day** (daily token cap not checked). ~1.9k tokens per figure, so about 4 figures a minute; a 429 with a short `retry-after` is waited out. Chosen over Gemini after a side-by-side on 2026-11-29: Qwen read a two-series line chart exactly; Gemini returned 503 (busy) |
 | Hugging Face Hub | one-time download of `BAAI/bge-small-en-v1.5` and `cross-encoder/ms-marco-MiniLM-L-6-v2` | free |
 | arXiv | one-time download of the 18 benchmark PDFs (`make corpus`) | free |
 
@@ -334,18 +364,21 @@ API restarts.
 |---|---|---|
 | `/api/health` | GET | liveness, source and chunk counts |
 | `/api/meta` | GET | model name, strategies (`key, label, family, family_label, blurb`), default strategy, max upload size, fallback budget, benchmark rows (Recall@5, MRR@10 per strategy) |
-| `/api/sources` | GET | sources in upload order with guide status, summary, case studies |
+| `/api/sources` | GET | sources in upload order with guide status, summary, case studies, `ocr_pages` and `figures` (charts read) |
 | `/api/sources` | POST | multipart `file` (.pdf/.docx/.txt/.md/.png/.jpg/.jpeg, ≤20 MB), optional `?upload_id=` to track progress → `SourceOut` |
 | `/api/uploads/{upload_id}` | GET | progress of an upload in flight: `{stage, done, total}`; 404 when unknown or finished |
 | `/api/sources/{filename}` | DELETE | remove a source (204; 404 if unknown) |
-| `/api/query` | POST | `{question, strategy="hybrid+rerank", generate=true, sources=[...], history=[{question, answer}]}` → `QueryResponse` (status, answered_from, claims[{kind, text, sources}], sources, missing, standalone_question, search_queries, step timings incl. plan_seconds and strategy_seconds, fallback, passages, waited_seconds); 422 for an unknown strategy, no selected source, or more than 20 history turns |
+| `/api/query` | POST | `{question, strategy="hybrid+rerank", generate=true, sources=[...], history=[{question, answer}]}` → `QueryResponse` (status, answered_from, claims[{kind, text, sources, chart_type}], sources, missing, standalone_question, search_queries, step timings incl. plan_seconds and strategy_seconds, fallback, passages, waited_seconds); 422 for an unknown strategy, no selected source, or more than 20 history turns |
 
 **Known limitations:** the second pass is capped at ~8k characters to fit Groq's free tier, so on
 a long booklet it reads the full pages around the best passages, not every page; a calculation that
 needs values scattered over many pages can still miss some (raise `FALLBACK_MAX_CHARS` on a paid
 tier or with Gemini). On a document of only 1–2 passages, BM25 scores every word at zero, so
 keyword search returns nothing and the answer always comes from the whole-document read. Tables
-without ruling lines are not detected as tables (their text is still read, cell by cell).
+without ruling lines are not detected as tables (their text is still read, cell by cell). Chart
+reading is only as good as the vision model: values read off an axis are estimates (marked ≈), a
+dense or blurry figure can be misread, and a file's figures beyond the 15th are not read. A figure
+drawn as many separate small pieces may not be found as one chart.
 
 ## Design system
 
@@ -384,7 +417,9 @@ secrets; `.env` is gitignored. Other settings have defaults in `app/core/config.
 overridden by an environment variable of the same name in upper case, notably `TOP_K` (5 per
 search), `MAX_PASSAGES` (8), `QUERY_PLANNING` (true), `HISTORY_TURNS` (3),
 `FALLBACK_MAX_CHARS` (8,000), `RATE_LIMIT_MAX_WAIT_SECONDS` (90), chunk size/overlap and model
-names.
+names. Figures: `FIGURE_READING` (true; false leaves charts to OCR), `VISION_MODEL`
+(`qwen/qwen3.8-27b`), `MAX_FIGURES_PER_FILE` (15), `VISION_MAX_TOKENS`, `VISION_TIMEOUT_SECONDS`.
+The vision model uses the same `GROQ_API_KEY`; with `LLM_PROVIDER=gemini` figures are not read.
 
 Frontend: `NEXT_PUBLIC_API_URL` (default `http://localhost:8000`). Public by design; never a secret.
 

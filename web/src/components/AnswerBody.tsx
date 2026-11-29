@@ -2,21 +2,23 @@
 
 import { useRef, type ReactNode } from "react";
 
+import AnswerChart, { type ChartType } from "@/components/AnswerChart";
 import { parseTable, renderInline } from "@/lib/markdown";
 import { gsap, reducedMotion, stamp, useGSAP } from "@/lib/motion";
 
-export type BlockKind = "paragraph" | "heading" | "bullet" | "numbered" | "table";
+export type BlockKind = "paragraph" | "heading" | "bullet" | "numbered" | "table" | "chart";
 
 export interface Segment {
   text: string;
   sources: number[];
   kind?: BlockKind;
+  chartType?: ChartType; // for kind "chart"
   heading?: string; // a small label shown above this segment ("Not covered by the document")
   muted?: boolean;
 }
 
-/** How many typewriter steps a segment takes. A table appears whole, so it counts as one. */
-export const weight = (seg: Segment) => (seg.kind === "table" ? 1 : seg.text.length);
+/** How many typewriter steps a segment takes. A table or chart appears whole, so it counts as one. */
+export const weight = (seg: Segment) => (seg.kind === "table" || seg.kind === "chart" ? 1 : seg.text.length);
 
 /** Animates its element in when it mounts (a list item, a heading, a table). */
 function Reveal({
@@ -177,6 +179,22 @@ export default function AnswerBody({ segments, shown, done, animate, chips }: Pr
         const i = g.index;
         const seg = segments[i];
         if (visible(i) === 0 && i > 0) return null;
+        if (seg.kind === "chart") {
+          return (
+            <div key={gi}>
+              {label(seg)}
+              <Reveal as="div" animate={animate} vars={{ opacity: 0, y: 12, duration: 0.6, ease: "power3.out" }}>
+                <AnswerChart
+                  text={seg.text}
+                  type={seg.chartType ?? "bar"}
+                  chips={chips(i, seg)}
+                  animate={animate}
+                  table={<AnswerTable text={seg.text} chips={null} animate={false} />}
+                />
+              </Reveal>
+            </div>
+          );
+        }
         if (seg.kind === "table") {
           return (
             <div key={gi}>

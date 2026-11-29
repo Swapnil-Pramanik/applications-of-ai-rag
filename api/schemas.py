@@ -60,9 +60,11 @@ class Source(BaseModel):
 
 class ClaimOut(BaseModel):
     # How to lay the block out: consecutive bullet/numbered blocks form one list.
-    kind: Literal["paragraph", "heading", "bullet", "numbered", "table"] = "paragraph"
+    kind: Literal["paragraph", "heading", "bullet", "numbered", "table", "chart"] = "paragraph"
     text: str
     sources: list[int]
+    # For kind "chart": how to draw the table in `text`.
+    chart_type: Literal["bar", "line", "pie"] | None = None
 
 
 class CalculationOut(BaseModel):
@@ -124,7 +126,7 @@ def to_response(result: DemoResult) -> QueryResponse:
         status=result.status,
         answered_from=result.answered_from,
         claims=[
-            ClaimOut(kind=claim.kind, text=claim.text, sources=numbers)
+            ClaimOut(kind=claim.kind, text=claim.text, sources=numbers, chart_type=claim.chart_type)
             for claim, numbers in (numbered_claims(answer) if answer else [])
         ],
         sources=[
@@ -238,6 +240,7 @@ class SourceOut(BaseModel):
     summary: str | None
     case_studies: list[CaseStudyOut]
     ocr_pages: int
+    figures: int = 0  # charts and diagrams read by the vision model
 
 
 def source_out(info: SourceInfo) -> SourceOut:
@@ -245,6 +248,7 @@ def source_out(info: SourceInfo) -> SourceOut:
         filename=info.filename,
         chunks=info.chunks,
         ocr_pages=info.ocr_pages,
+        figures=info.figures,
         guide_status=info.guide.status,
         guide_error=info.guide.error,
         summary=info.guide.guide.summary if info.guide.guide else None,

@@ -35,6 +35,7 @@ from api.schemas import (
 from app.core.config import settings
 from app.generation.llm import llm_label
 from app.generation.schema import Exchange
+from app.generation.vision import VisionFigureReader
 from app.ingestion.parsers import UnsupportedFormatError
 from eval.harness.corpus_index import EvalCorpus
 from ui.service import (
@@ -50,7 +51,7 @@ MAX_UPLOAD_MB = 20
 
 
 class UploadProgressOut(BaseModel):
-    stage: str  # receiving | reading | ocr | loading_models | indexing | finishing
+    stage: str  # receiving | reading | ocr | figures | loading_models | indexing | finishing
     done: int
     total: int
 
@@ -84,7 +85,13 @@ ALLOWED_SUFFIXES = (".pdf", ".docx", ".txt", ".md", ".png", ".jpg", ".jpeg")
 
 
 def empty_notebook() -> NotebookService:
-    return NotebookService(DemoService(EvalCorpus.empty()))
+    # Charts and diagrams are read by the vision model on Groq when it is configured.
+    reader = (
+        VisionFigureReader()
+        if settings.figure_reading and settings.llm_provider == "groq" and settings.groq_api_key
+        else None
+    )
+    return NotebookService(DemoService(EvalCorpus.empty()), figure_reader=reader)
 
 
 def get_notebook(request: Request) -> NotebookService:

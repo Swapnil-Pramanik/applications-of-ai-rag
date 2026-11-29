@@ -17,6 +17,7 @@ from app.generation.gemini import GenerationUnavailableError
 from app.generation.guide import GuideClient, SourceGuide
 from app.generation.llm import guide_client
 from app.generation.schema import Exchange
+from app.ingestion.figures import FigureReader
 from app.ingestion.parsers import Progress, parse_document
 from ui.service import DemoResult, DemoService, UploadResult
 
@@ -47,6 +48,7 @@ class SourceInfo:
     chunks: int
     guide: GuideState = field(default_factory=GuideState)
     ocr_pages: int = 0
+    figures: int = 0  # charts and diagrams read into passages
 
     @property
     def case_studies(self) -> list[CaseStudy]:
@@ -92,13 +94,18 @@ class NotebookService:
         *,
         guide_client: GuideClient | None = None,
         runner: Runner = _background,
+        figure_reader: FigureReader | None = None,
     ):
+        """`figure_reader` reads charts and diagrams in uploads (the vision model);
+        None leaves figures to the text layer and OCR only."""
         self._demo = demo
+        self._figure_reader = figure_reader
         self._guide_client = guide_client
         # Tests pass `lambda job: job()` to run the guide synchronously.
         self._run = runner
         self._guides: dict[str, GuideState] = {}
         self._ocr_pages: dict[str, int] = {}
+        self._figures: dict[str, int] = {}
 
     @property
     def chunk_count(self) -> int:
@@ -112,6 +119,7 @@ class NotebookService:
                 counts.get(name, 0),
                 self._guides.get(name, GuideState()),
                 self._ocr_pages.get(name, 0),
+                self._figures.get(name, 0),
             )
             for name in self._demo.uploaded
         ]
@@ -123,12 +131,14 @@ class NotebookService:
         indexed, so the API can show an upload progress bar.
         """
         # Parse once (OCR is the slow part) and reuse the pages for the guide.
+        figures = self._figure_reader
         if progress is None:
-            pages = parse_document(path, ocr=True, tables=True)
+            pages = parse_document(path, ocr=True, tables=True, figures=figures)
         else:
-            pages = parse_document(path, ocr=True, tables=True, progress=progress)
+            pages = parse_document(path, ocr=True, tables=True, progress=progress, figures=figures)
         result = self._demo.add_document(path, pages=pages, progress=progress)
         self._ocr_pages[result.filename] = result.ocr_pages
+        self._figures[result.filename] = result.figures
         text = "\n\n".join(page.text for page in pages)
         state = GuideState()
         self._guides[result.filename] = state
@@ -152,6 +162,7 @@ class NotebookService:
         self._demo.remove_document(filename)
         self._guides.pop(filename, None)
         self._ocr_pages.pop(filename, None)
+        self._figures.pop(filename, None)
 
     def ask(
         self,

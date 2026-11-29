@@ -66,6 +66,7 @@ function SourceRow({
         <div className="font-mono text-[11px] text-faint">
           {s.chunks} passages
           {s.ocr_pages > 0 && " · read by OCR"}
+          {s.figures > 0 && ` · ${s.figures} chart${s.figures === 1 ? "" : "s"} read`}
           {s.guide_status === "pending" && " · writing summary…"}
           {s.guide_status === "failed" && " · no summary"}
         </div>

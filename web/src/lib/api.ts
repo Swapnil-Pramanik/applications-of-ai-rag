@@ -41,7 +41,13 @@ export interface QueryResponse {
   status: Status;
   answered_from: "passages" | "document" | null;
   // kind: how to lay the block out; consecutive bullet/numbered blocks form one list.
-  claims: { kind: "paragraph" | "heading" | "bullet" | "numbered" | "table"; text: string; sources: number[] }[];
+  // A "chart" block is a Markdown table drawn as `chart_type` (checked against the sources by the API).
+  claims: {
+    kind: "paragraph" | "heading" | "bullet" | "numbered" | "table" | "chart";
+    text: string;
+    sources: number[];
+    chart_type: "bar" | "line" | "pie" | null;
+  }[];
   sources: Citation[];
   missing: string | null;
   calculations: { name: string; expression: string; value: string }[];
@@ -75,6 +81,7 @@ export interface Source {
   filename: string;
   chunks: number;
   ocr_pages: number;
+  figures: number; // charts and diagrams read by the vision model
   guide_status: "pending" | "ready" | "failed";
   guide_error: string | null;
   summary: string | null;
@@ -127,7 +134,7 @@ export const getMeta = () => call<Meta>("/api/meta");
 export const getSources = () => call<Source[]>("/api/sources");
 
 export interface UploadProgress {
-  stage: "receiving" | "reading" | "ocr" | "loading_models" | "indexing" | "finishing";
+  stage: "receiving" | "reading" | "ocr" | "figures" | "loading_models" | "indexing" | "finishing";
   done: number;
   total: number;
 }

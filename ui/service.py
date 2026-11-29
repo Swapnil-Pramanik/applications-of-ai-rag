@@ -115,6 +115,7 @@ class UploadResult:
     filename: str
     chunks: int
     ocr_pages: int = 0  # pages whose text was read by OCR
+    figures: int = 0  # charts and diagrams read into passages
 
 
 @dataclass(frozen=True)
@@ -459,8 +460,12 @@ class DemoService:
             )
             self._retrievers.clear()
             self._uploaded.append(path.name)
-        ocr_pages = sum(page.ocr for page in pages)
-        return UploadResult(filename=path.name, chunks=len(result.chunks), ocr_pages=ocr_pages)
+        return UploadResult(
+            filename=path.name,
+            chunks=len(result.chunks),
+            ocr_pages=sum(page.ocr for page in pages),
+            figures=sum(page.figure for page in pages),
+        )
 
     def document_passages(
         self,

@@ -77,6 +77,18 @@ class Settings(BaseSettings):
     # Query planning is a short reply; gpt-oss still reasons first, so leave room.
     groq_plan_max_tokens: int = 400
 
+    # Figures (charts, graphs, diagrams) in uploads are read by a vision model on
+    # Groq and indexed as passages. qwen3.8-27b is the only Groq model that takes
+    # images; it has its own free-tier quota (8,000 tokens/min, 1,000 requests/day),
+    # separate from the answer model's. One figure costs ~1.9k tokens, so the cap
+    # keeps an upload to a few minutes. Off: figures get only Tesseract's reading of
+    # their printed text. Uploads only; the benchmark never reads figures.
+    figure_reading: bool = True
+    vision_model: str = "qwen/qwen3.8-27b"
+    vision_max_tokens: int = 1200
+    vision_timeout_seconds: float = 60.0
+    max_figures_per_file: int = 15
+
     # Upstream failure handling. The SDK retries 5xx with backoff by default,
     # and left unbounded that turned a single 503 into a 128s hang in a Day 10
     # measurement — worse for a user than failing fast. Two attempts inside a

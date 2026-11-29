@@ -11,7 +11,10 @@ actually returned.
    one left with nothing under it is removed too), and the answer is marked
    `partial` (if anything is left) or `not_found` (if nothing is), so the UI
    never shows an uncited claim as coming from the documents.
-3. **Assemble.** Citations are built from our records of the passages, so
+3. **Check charts.** A `chart` claim is drawn only if its numbers all appear in
+   the passages it cites or come from the calculator (`charts.py`); otherwise
+   it is shown as a plain table.
+4. **Assemble.** Citations are built from our records of the passages, so
    filename, page and chunk index never come from the model's text.
 
 Nothing from the model's own knowledge is ever passed through: the schema has
@@ -24,7 +27,8 @@ import re
 
 from app.core.config import settings
 from app.generation.calculator import fill_in, run_all
-from app.generation.schema import Answer, Citation, Claim, ModelAnswer
+from app.generation.charts import chart_data, is_grounded, parse_table
+from app.generation.schema import Answer, BlockKind, ChartType, Citation, Claim, ModelAnswer
 from app.retrieval.base import RetrievedChunk
 
 # gpt-oss sometimes writes its own internal citation markers into the text,
@@ -66,6 +70,16 @@ def _drop_empty_headings(claims: list[Claim]) -> list[Claim]:
     ]
 
 
+def chart_or_table(
+    text: str, chart_type: ChartType, cited: list[RetrievedChunk], computed: list[float]
+) -> tuple[BlockKind, ChartType | None]:
+    """Draw it as a chart only when it is chart data and every number is in the sources."""
+    data = chart_data(text)
+    if data is not None and is_grounded(data, (c.text for c in cited), computed):
+        return "chart", chart_type
+    return ("table" if parse_table(text) else "paragraph"), None
+
+
 def assemble(
     model_answer: ModelAnswer,
     chunks: list[RetrievedChunk],
@@ -96,11 +110,17 @@ def assemble(
             continue
         if not text:
             continue
+        kind: BlockKind = model_claim.kind
+        chart_type: ChartType | None = None
+        if kind == "chart":
+            computed = [c.value for c in calculations if c.value is not None]
+            kind, chart_type = chart_or_table(text, model_claim.chart_type, resolved, computed)
         claims.append(
             Claim(
                 text=text,
                 citations=tuple(Citation.from_chunk(chunk) for chunk in resolved),
-                kind=model_claim.kind,
+                kind=kind,
+                chart_type=chart_type,
             )
         )
     claims = _drop_empty_headings(claims)
