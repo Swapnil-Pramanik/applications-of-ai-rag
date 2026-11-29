@@ -44,12 +44,10 @@ function Switch({ on, label, onChange }: { on: boolean; label: string; onChange:
       aria-label={label}
       onClick={() => onChange(!on)}
       data-press="0"
-      className={`relative h-6 w-11 shrink-0 border-2 border-ink transition-colors duration-300 ${on ? "bg-ink" : "bg-card"}`}
+      data-color="green"
+      className={`relative h-6 w-11 shrink-0 rounded-full border-2 border-ink transition-colors duration-300 ${on ? "bg-pop-green" : "bg-card"}`}
     >
-      <span
-        ref={knob}
-        className={`absolute top-0.5 left-0.5 h-4 w-4 transition-colors duration-300 ${on ? "bg-card" : "bg-ink"}`}
-      />
+      <span ref={knob} className="absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-ink" />
     </button>
   );
 }
@@ -106,14 +104,13 @@ export default function SettingsMenu(props: Props) {
       if (reducedMotion()) return;
       gsap.to(icon.current, { rotate: open ? 180 : 0, duration: 0.6, ease: "expo.out" });
       if (!open) return;
-      stamp(panel.current, 6);
+      stamp(panel.current, 4);
       gsap.from(panel.current!.querySelectorAll("[data-item]"), { x: -14, opacity: 0, stagger: 0.04, duration: 0.5, delay: 0.1 });
     },
     { dependencies: [open] },
   );
 
-  // A solid block slides to the chosen strategy and inverts it (mix-blend-mode:
-  // difference turns the black text under it white); its tick draws itself.
+  // A yellow block slides to the chosen strategy; its tick draws itself.
   useGSAP(
     () => {
       if (!open || !list.current || !highlight.current) return;
@@ -133,8 +130,9 @@ export default function SettingsMenu(props: Props) {
         type="button"
         onClick={() => (open ? close() : setOpen(true))}
         data-press="0"
-        className={`flex h-10 items-center gap-2 border-2 border-ink px-2.5 transition-colors ${
-          open ? "bg-ink text-card" : "bg-card text-ink"
+        data-color="yellow"
+        className={`flex h-10 items-center gap-2 rounded-xl border-2 border-ink px-2.5 ${
+          open ? "bg-pop-yellow text-ink" : "bg-card text-ink"
         }`}
         aria-label="Settings"
         aria-expanded={open}
@@ -151,16 +149,16 @@ export default function SettingsMenu(props: Props) {
           ref={panel}
           role="dialog"
           aria-label="Settings"
-          className="brut-lg absolute right-0 bottom-full z-40 mb-4 w-[min(23rem,calc(100vw-2rem))] border-2 border-ink bg-card"
+          className="brut absolute right-0 bottom-full z-40 mb-4 w-[min(23rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border-2 border-ink bg-card"
         >
           <p data-item className="label border-b-2 border-ink px-3 py-2">
             Retrieval strategy
           </p>
-          <div ref={list} className="relative isolate bg-card">
+          <div ref={list} className="relative isolate p-1.5">
             <div
               ref={highlight}
               aria-hidden
-              className="pointer-events-none absolute inset-x-0 top-0 z-10 bg-white opacity-0 mix-blend-difference"
+              className="pointer-events-none absolute inset-x-1.5 top-0 -z-10 rounded-xl bg-pop-yellow opacity-0"
             />
             {strategies.map((s) => {
               const on = s.key === strategy;
@@ -170,10 +168,10 @@ export default function SettingsMenu(props: Props) {
                   data-item
                   type="button"
                   onClick={() => props.onStrategy(s.key)}
-                  className="relative flex w-full gap-3 border-b border-ink/20 px-3 py-2.5 text-left transition-colors last:border-0 hover:bg-surface"
+                  className="relative flex w-full gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-pop-yellow/30"
                   aria-pressed={on}
                 >
-                  <span className="mt-0.5 grid h-4 w-4 shrink-0 place-items-center border-2 border-ink">
+                  <span className="mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-[5px] border-2 border-ink bg-card">
                     {on && <Check data-check size={12} strokeWidth={3.5} />}
                   </span>
                   <span className="min-w-0">

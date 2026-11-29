@@ -93,7 +93,7 @@ export default function CitationBubble({
       ref={bubble}
       role="dialog"
       aria-label={`Source ${citation.number}`}
-      className="brut-lg fixed z-50 border-2 border-ink bg-card px-4 py-3"
+      className="brut fixed z-50 rounded-2xl border-2 border-ink bg-card px-4 py-3"
       style={{
         width: Math.min(
           WIDTH,
@@ -117,7 +117,7 @@ export default function CitationBubble({
       )}
       <div className="flex items-start gap-2">
         <p className="min-w-0 flex-1 text-xs text-muted">
-          <span className="mr-1 bg-ink px-1 font-mono font-bold text-card">{citation.number}</span>{" "}
+          <span className="mr-1 rounded bg-pop-pink px-1 font-mono font-bold text-ink">{citation.number}</span>{" "}
           {citation.title}
           <span className="font-mono text-faint"> · p. {citation.page_number}</span>
         </p>
@@ -125,13 +125,14 @@ export default function CitationBubble({
           type="button"
           onClick={onClose}
           data-press="0"
-          className="-mt-0.5 -mr-1 grid h-6 w-6 place-items-center border-2 border-ink bg-card"
+          data-color="pink"
+          className="-mt-0.5 -mr-1 grid h-6 w-6 place-items-center rounded-md border-2 border-ink bg-card"
           aria-label="Close source"
         >
           <X size={12} strokeWidth={3} />
         </button>
       </div>
-      <blockquote className="mt-2.5 max-h-56 overflow-y-auto border-l-4 border-ink pl-3 text-sm leading-relaxed whitespace-pre-line">
+      <blockquote className="mt-2.5 max-h-56 overflow-y-auto rounded-sm border-l-4 border-pop-pink pl-3 text-sm leading-relaxed whitespace-pre-line">
         {citation.quote}
       </blockquote>
     </div>

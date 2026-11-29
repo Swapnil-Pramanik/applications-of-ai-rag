@@ -10,7 +10,7 @@ import CountUp from "@/components/CountUp";
 import Evidence from "@/components/Evidence";
 import Steps from "@/components/Steps";
 import type { QueryResponse } from "@/lib/api";
-import { drawIn, gsap, reducedMotion, scramble, stamp, useGSAP } from "@/lib/motion";
+import { drawIn, gsap, POP, reducedMotion, scramble, stamp, useGSAP } from "@/lib/motion";
 import { useTypewriter } from "@/lib/useTypewriter";
 
 export interface Turn {
@@ -87,7 +87,7 @@ function Understood({ result, typed }: { result: QueryResponse; typed: string })
           {result.search_queries.map((q, i) => (
             <span key={q}>
               {i > 0 && " · "}
-              <span className="border border-ink bg-card px-1.5 py-0.5 font-mono text-[11px]">{q}</span>
+              <span className="rounded-md border border-ink bg-card px-1.5 py-0.5 font-mono text-[11px]">{q}</span>
             </span>
           ))}
         </>
@@ -123,7 +123,7 @@ function Avatar({ thinking }: { thinking: boolean }) {
   return (
     <div
       ref={el}
-      className="grid h-8 w-8 shrink-0 place-items-center bg-ink text-[14px] font-bold text-card"
+      className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-ink text-[14px] font-bold text-card"
       aria-hidden
     >
       G
@@ -145,8 +145,9 @@ function CitationChip({ n, open, onClick }: { n: number; open: boolean; onClick:
         type="button"
         onClick={(e) => onClick(e.currentTarget)}
         data-press="0"
-        className={`ml-1 inline-block min-w-[1.25rem] border-2 border-ink px-1 font-mono text-[10px] leading-[14px] font-bold transition-colors ${
-          open ? "bg-ink text-card" : "bg-card text-ink"
+        data-color="pink"
+        className={`ml-1 inline-block min-w-[1.25rem] rounded-md border-2 border-ink px-1 font-mono text-[10px] leading-[14px] font-bold ${
+          open ? "bg-pop-pink text-ink" : "bg-card text-ink"
         }`}
         aria-label={`Citation ${n}`}
         aria-expanded={open}
@@ -167,10 +168,14 @@ function Thinking({ turn }: { turn: Turn }) {
     () => {
       scramble(root.current?.querySelector("[data-status]"), text, 1);
       if (reducedMotion()) return;
-      gsap.fromTo(
-        "[data-cell]",
-        { backgroundColor: "rgba(10, 10, 10, 0)" },
-        { backgroundColor: "rgba(10, 10, 10, 1)", duration: 0.3, stagger: { each: 0.15, repeat: -1, yoyo: true }, ease: "power2.inOut" },
+      // A wave of colour runs along the cells (each its own colour) while the answer is found.
+      const colours = [POP.yellow, POP.pink, POP.blue, POP.green];
+      gsap.utils.toArray<HTMLElement>("[data-cell]").forEach((cell, i) =>
+        gsap.fromTo(
+          cell,
+          { backgroundColor: "rgba(255, 255, 255, 0)" },
+          { backgroundColor: colours[i], duration: 0.45, delay: i * 0.22, repeat: -1, yoyo: true, ease: "sine.inOut" },
+        ),
       );
     },
     { scope: root },
@@ -179,7 +184,7 @@ function Thinking({ turn }: { turn: Turn }) {
     <div ref={root} className="flex items-center gap-3 pt-1.5">
       <span className="flex gap-1" aria-hidden>
         {[0, 1, 2, 3].map((i) => (
-          <span key={i} data-cell className="h-3 w-3 border-2 border-ink" />
+          <span key={i} data-cell className="h-3 w-3 rounded-[4px] border-2 border-ink" />
         ))}
       </span>
       <span data-status className="font-mono text-[12.5px] text-muted">
@@ -216,7 +221,7 @@ export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animat
     () => {
       if (reducedMotion()) return;
       gsap.from("[data-question-wrap]", { x: 60, opacity: 0, duration: 0.7, ease: "expo.out" });
-      stamp(root.current?.querySelector("[data-question]") ?? null, 4, { delay: 0.1 });
+      stamp(root.current?.querySelector("[data-question]") ?? null, 0, { delay: 0.1 });
       gsap.from("[data-thinking]", { y: 8, opacity: 0, duration: 0.5, delay: 0.3 });
     },
     { scope: root },
@@ -236,7 +241,7 @@ export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animat
       if (!finished || !animate || reducedMotion()) return;
       const tl = gsap.timeline();
       const calc = root.current?.querySelector("[data-calc]");
-      if (calc) tl.add(() => stamp(calc, 4));
+      if (calc) tl.add(() => stamp(calc));
       tl.from("[data-calc-row]", { x: -16, opacity: 0, stagger: 0.08, duration: 0.5 }, calc ? 0.2 : 0);
       tl.from("[data-after] > *", { y: 12, opacity: 0, stagger: 0.07, duration: 0.55 }, "-=0.3");
     },
@@ -268,7 +273,7 @@ export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animat
         <span className="label mb-1.5 text-faint">You</span>
         <div
           data-question
-          className="brut max-w-[85%] border-2 border-ink bg-card px-4 py-2.5 leading-relaxed whitespace-pre-wrap"
+          className="max-w-[85%] rounded-2xl rounded-br-md border-2 border-ink bg-card px-4 py-2.5 leading-relaxed whitespace-pre-wrap"
         >
           {turn.question}
         </div>
@@ -286,7 +291,7 @@ export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animat
           {reply && (
             <div data-reply className="text-[15.5px] leading-7">
               {(reply.kind === "not_found" || reply.kind === "error") && (
-                <p className="mb-2 inline-flex items-center gap-2 border-2 border-ink bg-card px-2.5 py-1 font-bold uppercase">
+                <p className="mb-2 inline-flex items-center gap-2 rounded-lg border-2 border-ink bg-card px-2.5 py-1 font-bold uppercase">
                   <span data-lead-icon className="inline-flex">
                     <Icon size={15} strokeWidth={2.5} />
                   </span>
@@ -319,13 +324,13 @@ export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animat
           )}
 
           {turn.result && done && turn.result.calculations.length > 0 && (
-            <div data-calc className="brut mt-5 border-2 border-ink bg-card">
+            <div data-calc className="mt-5 overflow-hidden rounded-xl border-2 border-ink bg-card">
               <p className="label border-b-2 border-ink px-4 py-1.5">Calculator</p>
               <ul className="space-y-1 px-4 pt-2.5 font-mono text-[12.5px] leading-relaxed">
                 {turn.result.calculations.map((c) => (
                   <li key={c.name} data-calc-row className="break-words">
                     <span className="text-muted">{c.name.replace(/_/g, " ")}</span> = {c.expression}{" "}
-                    = <CountUp value={String(c.value)} duration={animate ? 1.1 : 0} className="bg-ink px-1 font-bold text-card" />
+                    = <CountUp value={String(c.value)} duration={animate ? 1.1 : 0} className="rounded bg-ink px-1 font-bold text-card" />
                   </li>
                 ))}
               </ul>
@@ -358,8 +363,9 @@ export default function ChatTurn({ turn, animate, onGrow }: { turn: Turn; animat
               <button
                 type="button"
                 data-press="0"
+                data-color="orange"
                 onClick={() => setShowEvidence(!showEvidence)}
-                className={`label flex items-center gap-2 border-2 border-ink px-2.5 py-1 ${showEvidence ? "bg-ink text-card" : "bg-card"}`}
+                className={`label flex items-center gap-2 rounded-lg border-2 border-ink px-2.5 py-1 ${showEvidence ? "bg-ink text-card" : "bg-card"}`}
                 aria-expanded={showEvidence}
               >
                 <Plus data-plus size={13} strokeWidth={3} />

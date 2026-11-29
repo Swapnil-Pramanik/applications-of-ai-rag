@@ -44,7 +44,7 @@ export function renderInline(text: string, partial = false): ReactNode[] {
         ) : mark === "em" ? (
           <em key={k}>{node}</em>
         ) : (
-          <code key={k} className="border border-ink bg-surface px-1 py-px font-mono text-[0.85em]">
+          <code key={k} className="rounded-md border border-ink bg-surface px-1 py-px font-mono text-[0.85em]">
             {node}
           </code>
         );

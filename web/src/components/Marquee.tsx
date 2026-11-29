@@ -38,7 +38,7 @@ export default function Marquee({ items, className = "" }: { items: string[]; cl
       ref={root}
       onMouseEnter={() => speed(0.15)}
       onMouseLeave={() => speed(1)}
-      className={`overflow-hidden border-b-2 border-ink bg-card py-2 ${className}`}
+      className={`overflow-hidden border-b-2 border-ink bg-card py-2 transition-colors duration-500 hover:bg-pop-yellow ${className}`}
     >
       <div ref={track} className="flex w-max">
         {copy(false)}

@@ -22,14 +22,14 @@ export default function Evidence({ result }: { result: QueryResponse }) {
         Top passages from {result.strategy_label} · score = {scoreNote}
         {result.answered_from === "document" && ". They did not answer, so the whole document was read."}
       </p>
-      <div className="border-2 border-ink bg-card">
+      <div className="overflow-hidden rounded-xl border-2 border-ink bg-card">
       {passages.map((p) => (
         <div key={p.rank} data-passage className="border-t border-ink/20 first:border-t-0">
           <button
             type="button"
             onClick={() => setOpen(open === p.rank ? null : p.rank)}
             className={`group grid w-full grid-cols-[1.5rem_1fr_auto] items-center gap-x-3 px-3 py-2 text-left text-sm transition-colors ${
-              open === p.rank ? "bg-ink text-card" : "hover:bg-surface"
+              open === p.rank ? "bg-pop-orange" : "hover:bg-pop-yellow/35"
             }`}
             aria-expanded={open === p.rank}
           >
@@ -40,7 +40,7 @@ export default function Evidence({ result }: { result: QueryResponse }) {
             <span className="font-mono text-xs tabular-nums">{p.score.toFixed(2)}</span>
           </button>
           {open === p.rank && (
-            <p className="fade-up mx-3 my-2.5 border-l-4 border-ink pl-3 text-sm leading-relaxed whitespace-pre-line text-muted">
+            <p className="fade-up mx-3 my-2.5 rounded-sm border-l-4 border-pop-orange pl-3 text-sm leading-relaxed whitespace-pre-line text-muted">
               {p.text}
             </p>
           )}

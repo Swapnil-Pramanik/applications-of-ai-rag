@@ -36,7 +36,7 @@ export default function Steps({ result }: { result: QueryResponse }) {
   }
   return (
     <p className="font-mono text-[11.5px] leading-6 text-muted">
-      <span className="bg-ink px-1.5 py-0.5 font-bold text-card uppercase">{result.strategy_label}</span>
+      <span className="rounded-md bg-ink px-1.5 py-0.5 font-bold text-card uppercase">{result.strategy_label}</span>
       <span className="text-faint"> · {result.family_label}</span>
       {parts.map((p) => (
         <span key={p.name} title={p.title} className={p.strong ? "text-ink" : undefined}>
@@ -46,7 +46,7 @@ export default function Steps({ result }: { result: QueryResponse }) {
       ))}
       <span className="font-bold text-ink">
         {" "}
-        · total <CountUp value={s(result.seconds)} className="border-2 border-ink px-1" />
+        · total <CountUp value={s(result.seconds)} className="rounded-md border-2 border-ink px-1" />
       </span>
       {result.waited_seconds > 0 && (
         <span className="text-faint" title="Groq's free tier allows about 8,000 tokens a minute">

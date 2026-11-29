@@ -69,7 +69,7 @@ export default function UploadProgress({ upload }: { upload: Upload }) {
   useGSAP(
     () => {
       if (reducedMotion()) return;
-      stamp(root.current, 4);
+      stamp(root.current);
       // The stripes march along the bar while it fills.
       gsap.to(bar.current, { backgroundPosition: "34px 0px", duration: 0.8, ease: "none", repeat: -1 });
     },
@@ -86,7 +86,7 @@ export default function UploadProgress({ upload }: { upload: Upload }) {
   );
 
   return (
-    <div ref={root} className="brut border-2 border-ink bg-card px-3 py-2.5 text-left" aria-live="polite">
+    <div ref={root} className="rounded-xl border-2 border-ink bg-card px-3 py-2.5 text-left" aria-live="polite">
       <div className="flex items-center gap-2">
         <FileText size={15} className="shrink-0" />
         <span className="min-w-0 flex-1 truncate text-sm font-bold" title={upload.filename}>
@@ -95,14 +95,14 @@ export default function UploadProgress({ upload }: { upload: Upload }) {
         <span className="shrink-0 font-mono text-[11px] text-faint tabular-nums">{size(upload.size)}</span>
       </div>
       <div
-        className="mt-2.5 h-4 border-2 border-ink bg-card"
+        className="mt-2.5 h-4 overflow-hidden rounded-full border-2 border-ink bg-card"
         role="progressbar"
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent}
         aria-label={`Adding ${upload.filename}`}
       >
-        <div ref={bar} className={`stripes h-full w-[2%] ${busy ? "animate-pulse" : ""}`} />
+        <div ref={bar} className={`stripes-pop h-full w-[2%] border-r-2 border-ink ${busy ? "animate-pulse" : ""}`} />
       </div>
       <div className="mt-2 flex justify-between font-mono text-[11px] text-muted">
         <span className="truncate">{label}</span>

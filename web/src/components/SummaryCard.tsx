@@ -1,18 +1,23 @@
 "use client";
 
 import { ChevronDown } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { Source } from "@/lib/api";
-import { exit, gsap, reducedMotion, stamp, useGSAP } from "@/lib/motion";
+import { Flip, gsap, reducedMotion, stamp, useGSAP } from "@/lib/motion";
 
 const WIDE = "(min-width: 1280px)";
 
 /**
  * Floating, rounded card in the top-right corner with the summary of each selected
- * source. Open by default on wide screens, folded to a small pill elsewhere so it
- * never covers the chat; the reader can fold or unfold it either way. It folds itself
- * away when the conversation starts (`fold`), so it does not sit over the answers.
+ * source. Open by default on wide screens, folded to its header elsewhere so it never
+ * covers the chat; the reader can fold or unfold it either way. It folds itself away
+ * when the conversation starts (`fold`), so it does not sit over the answers.
+ *
+ * Folding and unfolding morph the card with GSAP Flip: its size and position are
+ * recorded, the state changes, and the card eases from the old box to the new one, so
+ * the width and height change together instead of jumping. The text fades out before
+ * folding and back in after unfolding.
  */
 export default function SummaryCard({ sources, fold }: { sources: Source[]; fold: boolean }) {
   // null = not toggled yet: CSS decides (open from 1280px up), so server and client agree.
@@ -20,37 +25,48 @@ export default function SummaryCard({ sources, fold }: { sources: Source[]; fold
   const card = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const chevron = useRef<SVGSVGElement>(null);
+  const flip = useRef<Flip.FlipState | null>(null);
   const visible = sources.length > 0;
   const summaries = sources.map((s) => s.summary ?? s.guide_status).join("|");
 
-  // The card drops in from the corner the first time there is something to summarise.
+  const isOpen = () => open ?? window.matchMedia(WIDE).matches;
+
+  // Record the card's box, then change state; the layout effect animates from that box.
+  const change = (next: boolean) => {
+    if (!reducedMotion() && card.current) flip.current = Flip.getState(card.current);
+    setOpen(next);
+  };
+  const fadeThen = (done: () => void) => {
+    if (reducedMotion() || !body.current) return done();
+    gsap.to(body.current, { opacity: 0, duration: 0.18, ease: "power2.in", onComplete: done });
+  };
+  const toggle = () => (isOpen() ? fadeThen(() => change(false)) : change(true));
+
+  // The card lands in the corner the first time there is something to summarise.
   useGSAP(
     () => {
-      if (!visible || reducedMotion()) return;
-      stamp(card.current, 4, { delay: 0.5 });
+      if (visible) stamp(card.current, 4, { delay: 0.5 });
     },
     { dependencies: [visible] },
   );
 
-  // Unfolding: the body grows to its height and the summaries fade up one after another.
-  useGSAP(
-    () => {
-      const isOpen = open ?? window.matchMedia(WIDE).matches;
-      if (reducedMotion() || !body.current) {
-        gsap.set(chevron.current, { rotate: isOpen ? 180 : 0 });
-        return;
-      }
-      gsap.to(chevron.current, { rotate: isOpen ? 180 : 0, duration: 0.6, ease: "expo.out" });
-      if (open !== true) return;
-      gsap.fromTo(
-        body.current,
-        { height: 0, opacity: 0 },
-        { height: "auto", opacity: 1, duration: 0.6, ease: "expo.out", clearProps: "height,opacity" },
-      );
-      gsap.from(body.current.querySelectorAll("[data-summary]"), { x: -12, opacity: 0, stagger: 0.08, duration: 0.5, delay: 0.12 });
-    },
-    { dependencies: [open, visible] },
-  );
+  useLayoutEffect(() => {
+    if (!visible) return;
+    const opened = open ?? window.matchMedia(WIDE).matches;
+    const state = flip.current;
+    flip.current = null;
+    if (reducedMotion() || !state) {
+      gsap.set(chevron.current, { rotate: opened ? 180 : 0 });
+      if (body.current) gsap.set(body.current, { clearProps: "opacity" });
+      return;
+    }
+    gsap.to(chevron.current, { rotate: opened ? 180 : 0, duration: 0.55, ease: "power3.inOut" });
+    Flip.from(state, { targets: card.current, duration: 0.55, ease: "power3.inOut" });
+    if (opened && body.current) {
+      gsap.fromTo(body.current, { opacity: 0 }, { opacity: 1, duration: 0.35, delay: 0.3, ease: "power2.out", clearProps: "opacity" });
+      gsap.from(body.current.querySelectorAll("[data-summary]"), { y: 8, opacity: 0, stagger: 0.06, duration: 0.5, delay: 0.32, ease: "power3.out" });
+    }
+  }, [open, visible]);
 
   // A summary that has just been written fades in.
   useGSAP(
@@ -61,18 +77,14 @@ export default function SummaryCard({ sources, fold }: { sources: Source[]; fold
     { dependencies: [summaries] },
   );
 
+  // Fold away when the conversation starts.
   useEffect(() => {
     if (!fold || !body.current || getComputedStyle(body.current).display === "none") return;
-    exit(body.current, { height: 0, opacity: 0, duration: 0.35 }, () => setOpen(false));
+    fadeThen(() => change(false));
   }, [fold]);
 
   if (!visible) return null;
 
-  const toggle = () => {
-    const isOpen = open ?? window.matchMedia(WIDE).matches;
-    if (isOpen) exit(body.current, { height: 0, opacity: 0, duration: 0.3 }, () => setOpen(false));
-    else setOpen(true);
-  };
   const shown = open === null ? "hidden xl:block" : open ? "block" : "hidden";
   // Folded, the card is only as wide as its label, so it stays clear of the chat.
   // Whole class names, so Tailwind can find them in the source.
@@ -86,20 +98,20 @@ export default function SummaryCard({ sources, fold }: { sources: Source[]; fold
   return (
     <div
       ref={card}
-      className={`brut absolute top-28 right-4 z-20 border-2 border-ink bg-card ${width}`}
+      className={`brut absolute top-28 right-4 z-20 overflow-hidden rounded-2xl border-2 border-ink bg-card ${width}`}
     >
       <button
         type="button"
         onClick={toggle}
-        className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left"
+        className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors duration-300 hover:bg-pop-yellow"
         aria-expanded={open ?? undefined}
       >
-        <span className="label">
+        <span className="label whitespace-nowrap">
           Summary{sources.length > 1 ? ` · ${sources.length} sources` : ""}
         </span>
         <ChevronDown ref={chevron} size={16} strokeWidth={2.5} />
       </button>
-      <div ref={body} className={`overflow-hidden ${shown}`}>
+      <div ref={body} className={shown}>
         <div className="max-h-[50vh] space-y-4 overflow-y-auto border-t-2 border-ink px-4 pt-3 pb-4">
           {sources.map((s) => (
             <div key={s.filename} data-summary>

@@ -1,10 +1,11 @@
 @import "tailwindcss";
 
-/* Brutalist light mode, black and white only. Structure is drawn with thick black borders
-   and hard offset shadows (no blur, no radius), type is a heavy grotesk with monospace
-   labels, and status is shown with icons, weight and inversion, never colour.
-   Large areas stay light (white surfaces on a light grey page); black is used for borders,
-   shadows, text and small solid controls only. Greys keep WCAG AA contrast on white. */
+/* Soft brutalism, light mode. At rest the page is black and white: thick black borders
+   with rounded corners, a heavy grotesk with monospace labels, and status shown with
+   icons, weight and inversion. Hard offset shadows are kept for the floating pieces only
+   (message box, menus, summary, citation bubble). Colour (`--pop-*`) appears only while
+   the reader interacts: hover, press, focus, typing, dragging, an answer being found.
+   Greys keep WCAG AA contrast on white; black text keeps AA on every pop colour. */
 :root {
   color-scheme: light;
   --bg: #ededed; /* the page */
@@ -19,6 +20,12 @@
   --good: #0a0a0a;
   --warn: #0a0a0a;
   --bad: #0a0a0a;
+  /* Interaction colours; the same values as POP in lib/motion.ts. */
+  --pop-yellow: #ffd84d;
+  --pop-blue: #8fb3ff;
+  --pop-pink: #ff9cc8;
+  --pop-green: #7ce3b1;
+  --pop-orange: #ffb36b;
 }
 
 @theme inline {
@@ -34,6 +41,11 @@
   --color-good: var(--good);
   --color-warn: var(--warn);
   --color-bad: var(--bad);
+  --color-pop-yellow: var(--pop-yellow);
+  --color-pop-blue: var(--pop-blue);
+  --color-pop-pink: var(--pop-pink);
+  --color-pop-green: var(--pop-green);
+  --color-pop-orange: var(--pop-orange);
   --font-sans: var(--font-grotesk);
   --font-mono: var(--font-jetbrains);
 }
@@ -44,21 +56,21 @@ body {
 }
 
 ::selection {
-  background: var(--ink);
-  color: var(--card);
+  background: var(--pop-yellow);
+  color: var(--ink);
 }
 
 /* A hard outline for keyboard focus; controls that draw their own focus opt out with
    `outline-none` (these rules are unlayered, so they would otherwise beat utilities). */
 :focus-visible:not(.outline-none) {
-  outline: 2px solid var(--ink);
-  outline-offset: 3px;
+  outline: 3px solid var(--pop-blue);
+  outline-offset: 2px;
 }
 
 /* Square, black scrollbars. */
 * { scrollbar-width: thin; scrollbar-color: var(--ink) transparent; }
 
-/* Hard shadows. Plain classes (not Tailwind shadow utilities, which stack several
+/* Hard shadows (floating pieces only). Plain classes (not Tailwind shadow utilities, which stack several
    shadows) so the computed value is one shadow that GSAP can tween (usePress, stamp). */
 .brut-sm { box-shadow: 2px 2px 0 0 var(--ink); }
 .brut { box-shadow: 4px 4px 0 0 var(--ink); }
@@ -108,6 +120,11 @@ body {
 /* Diagonal stripes for a filling progress bar (GSAP slides them). */
 .stripes {
   background-image: repeating-linear-gradient(-45deg, var(--ink) 0 6px, #4a4a4a 6px 12px);
+  background-size: 17px 17px;
+}
+/* The same stripes in colour, for a bar the reader is waiting on (an upload). */
+.stripes-pop {
+  background-image: repeating-linear-gradient(-45deg, var(--pop-green) 0 6px, var(--pop-yellow) 6px 12px);
   background-size: 17px 17px;
 }
 

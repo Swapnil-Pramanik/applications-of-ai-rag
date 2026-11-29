@@ -37,7 +37,7 @@ function Reveal({
     () => {
       if (!animate || reducedMotion() || !el.current) return;
       const box = el.current.querySelector("[data-stamp]");
-      if (box) stamp(box, 4);
+      if (box) stamp(box);
       else gsap.from(el.current, vars);
       const rows = el.current.querySelectorAll("tbody tr");
       if (rows.length) gsap.from(rows, { opacity: 0, x: -14, stagger: 0.06, duration: 0.5, delay: 0.2 });
@@ -58,7 +58,7 @@ function AnswerTable({ text, chips, animate }: { text: string; chips: ReactNode;
       vars={{ opacity: 0, y: 10, scale: 0.985, duration: 0.5, ease: "power3.out" }}
       className="my-1"
     >
-      <div data-stamp className="brut overflow-x-auto border-2 border-ink bg-card">
+      <div data-stamp className="overflow-x-auto rounded-xl border-2 border-ink bg-card">
         <table className="w-full border-collapse text-left text-sm">
           <thead>
             <tr className="border-b-2 border-ink">
@@ -74,7 +74,7 @@ function AnswerTable({ text, chips, animate }: { text: string; chips: ReactNode;
           </thead>
           <tbody>
             {table.rows.map((row, r) => (
-              <tr key={r} className="border-b border-ink/20 transition-colors last:border-0 hover:bg-surface">
+              <tr key={r} className="border-b border-ink/20 transition-colors last:border-0 hover:bg-pop-yellow/40">
                 {row.map((cell, i) => (
                   <td key={i} className={`px-3.5 py-2 align-top ${table.numeric[i] ? "text-right font-mono text-[13px] tabular-nums" : ""}`}>
                     {renderInline(cell)}
@@ -144,7 +144,7 @@ export default function AnswerBody({ segments, shown, done, animate, chips }: Pr
   }
   const caret = (i: number) => (i === typingIndex ? "caret" : "");
   const label = (seg: Segment) =>
-    seg.heading && <p className="label mt-6 mb-1.5 inline-block border-2 border-ink px-2 py-0.5">{seg.heading}</p>;
+    seg.heading && <p className="label mt-6 mb-1.5 inline-block rounded-md border-2 border-ink px-2 py-0.5">{seg.heading}</p>;
 
   return (
     <div className="space-y-3">

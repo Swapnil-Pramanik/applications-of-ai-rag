@@ -69,7 +69,7 @@ function SidePanel({
             type="button"
             data-press="0"
             onClick={onToggle}
-            className="grid h-8 w-8 place-items-center border-2 border-ink bg-card"
+            className="grid h-8 w-8 place-items-center rounded-lg border-2 border-ink bg-card"
             aria-label={`Collapse ${title}`}
             title={`Collapse ${title}`}
           >
@@ -116,7 +116,7 @@ export default function Notebook() {
         .from("[data-intro-head] > *", { y: -40, opacity: 0, duration: 0.7, stagger: 0.08 }, 0.1)
         .from("[data-intro-composer]", { y: 60, opacity: 0, duration: 0.9 }, 0.2)
         // The message box lands: it starts flat on the page and its hard shadow rises.
-        .from("[data-composer-form]", { x: 6, y: 6, boxShadow: shadow(0), duration: 0.6, ease: "back.out(2.5)" }, 0.75);
+        .from("[data-composer-form]", { x: 4, y: 4, boxShadow: shadow(0), duration: 0.7, ease: "back.out(2)" }, 0.75);
     },
     { scope: root },
   );
@@ -137,14 +137,15 @@ export default function Notebook() {
     { dependencies: [dragging] },
   );
 
-  // Focus lifts the message box off the page; blur sets it back down.
+  // Focus lifts the message box off the page and its shadow turns blue; blur sets it
+  // back down in black and white.
   function focusComposer(on: boolean) {
     if (reducedMotion()) return;
     gsap.to("[data-composer-form]", {
-      x: on ? -3 : 0,
-      y: on ? -3 : 0,
-      boxShadow: shadow(on ? 9 : 6),
-      duration: 0.45,
+      x: on ? -2 : 0,
+      y: on ? -2 : 0,
+      boxShadow: on ? shadow(7).replace("rgb(10, 10, 10)", "rgb(143, 179, 255)") : shadow(4),
+      duration: 0.5,
       ease: on ? "expo.out" : "power3.out",
     });
   }
@@ -348,14 +349,14 @@ export default function Notebook() {
               type="button"
               data-press="0"
               onClick={toggle(sourcesOpen, setSourcesOpen)}
-              className={`grid h-9 w-9 place-items-center border-2 border-ink bg-card ${sourcesOpen === null ? "lg:hidden" : sourcesOpen ? "hidden" : ""}`}
+              className={`grid h-9 w-9 place-items-center rounded-lg border-2 border-ink bg-card ${sourcesOpen === null ? "lg:hidden" : sourcesOpen ? "hidden" : ""}`}
               aria-label="Show sources"
               title="Show sources"
             >
               <PanelLeft size={17} />
             </button>
             <span className="flex items-center gap-2.5 px-1 text-[15px] font-bold tracking-tight uppercase">
-              <span className="grid h-7 w-7 place-items-center bg-ink text-[14px] text-card">G</span>
+              <span className="grid h-7 w-7 place-items-center rounded-lg bg-ink text-[14px] text-card">G</span>
               Grounded Notebook
             </span>
           </div>
@@ -363,9 +364,10 @@ export default function Notebook() {
             {turns.length > 0 && (
               <button
                 type="button"
-                data-press="2"
+                data-press="0"
+                data-color="pink"
                 onClick={() => exit(conversation.current, { opacity: 0, x: 40, duration: 0.35 }, () => setTurns([]))}
-                className="brut-sm flex h-9 items-center gap-2 border-2 border-ink bg-card px-3"
+                className="flex h-9 items-center gap-2 rounded-lg border-2 border-ink bg-card px-3"
                 aria-label="New chat"
                 title="New chat"
               >
@@ -379,7 +381,7 @@ export default function Notebook() {
         <main ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
           {turns.length === 0 && <Marquee items={TICKER} />}
           <div className="mx-auto max-w-3xl px-5 pt-6 pb-10">
-            {loadError && <p className="brut mb-8 border-2 border-ink bg-card px-3 py-2 font-mono text-sm">{loadError}</p>}
+            {loadError && <p className="mb-8 rounded-xl border-2 border-ink bg-card px-3 py-2 font-mono text-sm">{loadError}</p>}
 
             {sources.length === 0 ? (
               <Welcome key="empty" eyebrow="[01] Add a source" title="Ask your documents" className="pt-10 sm:pt-16">
@@ -394,13 +396,14 @@ export default function Notebook() {
                     <button
                       ref={dropzone}
                       type="button"
-                      data-press="6"
+                      data-press="0"
+                      data-color="green"
                       onClick={() => fileInput.current?.click()}
-                      className={`brut-lg flex w-full flex-col items-center gap-3 border-2 border-dashed border-ink px-6 py-12 ${
-                        dragging ? "bg-surface" : "bg-card"
+                      className={`flex w-full flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-ink px-6 py-12 transition-colors duration-300 ${
+                        dragging ? "bg-pop-blue" : "bg-card"
                       }`}
                     >
-                      <span data-bob data-draw className="grid h-12 w-12 place-items-center border-2 border-ink bg-card">
+                      <span data-bob data-draw className="grid h-12 w-12 place-items-center rounded-xl border-2 border-ink bg-card">
                         <Upload size={20} strokeWidth={2.25} />
                       </span>
                       <span className="text-[17px] font-bold uppercase">
@@ -412,7 +415,7 @@ export default function Notebook() {
                     </button>
                   )}
                   {uploadError && (
-                    <p className="brut mt-4 border-2 border-ink bg-card px-3 py-2 text-left text-sm text-muted">
+                    <p className="mt-4 rounded-xl border-2 border-ink bg-card px-3 py-2 text-left text-sm text-muted">
                       <span className="font-bold text-ink uppercase">Couldn&apos;t add the file.</span> {uploadError}
                     </p>
                   )}
@@ -455,7 +458,7 @@ export default function Notebook() {
               data-composer-form
               onFocus={() => focusComposer(true)}
               onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && focusComposer(false)}
-              className="brut-lg flex items-end gap-2 border-2 border-ink bg-card py-2 pr-2 pl-4"
+              className="brut flex items-end gap-2 rounded-2xl border-2 border-ink bg-card py-2 pr-2 pl-4"
             >
               <textarea
                 ref={textarea}
@@ -497,7 +500,8 @@ export default function Notebook() {
                 type="submit"
                 disabled={!canAsk || !question.trim()}
                 data-press="0"
-                className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden border-2 border-ink bg-ink text-card disabled:opacity-25"
+                data-color="blue"
+                className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-xl border-2 border-ink bg-ink text-card disabled:opacity-25"
                 aria-label="Send"
               >
                 <ArrowUp size={19} strokeWidth={2.5} />
