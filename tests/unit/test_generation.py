@@ -335,3 +335,10 @@ def test_the_calculator_fills_in_computed_numbers_in_claims() -> None:
     )
     assert answer.claims[0].text == "Total is 160 credits."
     assert [(c.name, c.shown) for c in answer.calculations] == [("total", "160")]
+
+
+def test_the_prompt_forbids_totalling_an_incomplete_set() -> None:
+    from app.generation.prompts import SYSTEM_INSTRUCTION
+
+    assert "every member of that set" in SYSTEM_INSTRUCTION
+    assert 'set `evidence` to "partial"' in SYSTEM_INSTRUCTION

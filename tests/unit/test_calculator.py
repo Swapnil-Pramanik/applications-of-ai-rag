@@ -70,7 +70,8 @@ def test_later_calculations_can_use_earlier_ones_and_failures_do_not_stop_the_re
 
 def test_numbers_are_formatted_for_people() -> None:
     assert format_number(160.0) == "160"
-    assert format_number(0.625) in {"0.62", "0.63"}
+    assert format_number(0.625) == "0.63"  # half-up, as people round
+    assert format_number(1 / 3 * 100) == "33.33"
     assert format_number(12.5) == "12.5"
     assert format_number(16.0000000001) == "16"
 

@@ -505,18 +505,20 @@ def test_a_long_document_sends_the_full_pages_of_the_first_passages_first() -> N
     assert [p.vector_id for p in passages] == [0, 1, 2]  # the whole of page 1, in order
 
 
-def test_pages_with_more_hits_and_their_neighbours_are_read_first() -> None:
+def test_consecutive_pages_with_most_hits_are_read_first() -> None:
     from ui.service import _pages_to_read
 
     def hit(page: int) -> RetrievedChunk:
         return RetrievedChunk(0, "", page, 0, "b.pdf", 0.0)
 
-    # Ranks: page 17 first, but page 6 has three hits and page 8 two.
-    seed = [hit(8), hit(17), hit(146), hit(6), hit(8), hit(6), hit(6), hit(7)]
+    # The booklet case: page 76 ranks first but is a single stray hit, while
+    # pages 6, 7, 8 hold most hits between them (the semester plan).
+    seed = [hit(76), hit(8), hit(364), hit(6), hit(8), hit(7), hit(8), hit(17)]
     order = [page for _, page in _pages_to_read(seed)]
-    assert order[:2] == [6, 8]
-    assert order[2:5] == [5, 7, 9]  # neighbours of 6 and 8 (7 only once)
-    assert order.index(7) < order.index(17) < order.index(146)
+    assert order[:5] == [6, 7, 8, 5, 9]  # the run, then a page either side
+    assert order.index(76) < order.index(364)  # ties: better rank first
+    # A one-page gap is bridged: hits on 10 and 12 read 11 as well.
+    assert [p for _, p in _pages_to_read([hit(10), hit(12)])][:3] == [10, 11, 12]
 
 
 def test_the_daily_token_limit_is_explained_as_daily() -> None:

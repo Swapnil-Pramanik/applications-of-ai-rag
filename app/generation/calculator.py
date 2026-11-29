@@ -23,6 +23,7 @@ import ast
 import operator
 import re
 from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal
 
 _OPERATORS = {
     ast.Add: operator.add,
@@ -55,7 +56,9 @@ def format_number(value: float) -> str:
     """Whole numbers without decimals; otherwise up to 2 decimals, trailing zeros dropped."""
     if abs(value - round(value)) < 1e-9:
         return str(int(round(value)))
-    return f"{value:.2f}".rstrip("0").rstrip(".")
+    # Half-up, as people round (0.625 -> 0.63), not Python's round-half-even.
+    rounded = Decimal(repr(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return str(rounded).rstrip("0").rstrip(".")
 
 
 def evaluate(expression: str, known: dict[str, float]) -> float:

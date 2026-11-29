@@ -30,7 +30,10 @@ sure, and never fill a gap with a guess.
 2. Think like an analyst, not a search box. You may combine facts from several sources, add up \
 values, count items, compare, and compute differences, ratios and percentages. If a total is not \
 stated, compute it from the parts the SOURCES give, and say that you did. Cite every source whose \
-numbers you used.
+numbers you used. Before totalling over a whole set (every semester of a programme, every year, \
+every module), check that the SOURCES contain every member of that set (a four-year programme has \
+eight semesters). If any are missing, do not total the ones you have: set `evidence` to "partial" \
+and name the missing members in `missing`.
 
 3. Never do arithmetic yourself: a calculator does it. For every number you compute, add an entry \
 to `calculations` with a short snake_case `name` and an `expression` using only numbers from the \

@@ -25,8 +25,9 @@ AI syllabus compares search strategies:
 **What happens when a strategy misses.** The LLM first answers from the strategy's top 5
 passages. If they don't answer the question, it is asked again with the **whole document** (up to
 ~8k characters). For a longer document it gets the **full pages** the first passages came from
-(the pages most of them point to first, plus their neighbouring pages, because tables run across
-page breaks), then the best-ranked passages ("small-to-big" retrieval). The answer still comes
+(runs of consecutive pages ranked by how many of the passages they hold, each with a page either
+side, because tables run across page breaks), then the best-ranked passages ("small-to-big"
+retrieval). The answer still comes
 only from the document, but it costs a second, larger LLM call, so a strategy that retrieves badly
 is visibly **slower**. If the whole document doesn't say either, the reply is *"Your document
 doesn't say this, even after reading the whole document"*.
@@ -38,7 +39,9 @@ reported separately and never counted.
 
 **Tables.** Plain PDF text extraction reads a table cell by cell, so values lose their columns.
 Uploads are parsed with table detection: each ruled table row becomes one line like
-`Module: III; Topics: Hacks and heuristics; Lecture hours: 6`. Word tables (previously dropped
+`Module: III; Topics: Hacks and heuristics; Lecture hours: 6`, and a short caption just above the
+table is repeated on every row (`Semester: II | … Total Credits; Credit: 24`), so a row still says
+which table it belongs to when chunking separates it from the heading. Word tables (previously dropped
 entirely) are handled the same way. Scanned pages and photos are read by OCR.
 
 **Nothing is trained or fine-tuned.** The embedding model, the cross-encoder and the LLM are used
@@ -74,7 +77,13 @@ What the table says, honestly:
   (`eval/results/chunk-sweep.md`).
 
 End-to-end timings with the LLM have not been benchmarked over the 60 questions (that would cost
-~200 rate-limited LLM calls). **TBD.** A second live example: a mock four-year programme booklet (8 semester tables, research-work
+~200 rate-limited LLM calls). **TBD.** **On the owner's real 508-page syllabus booklet** (2026-11-29): "How many credits does research
+work carry?" → 1 (Undergraduate Research, CSET306); follow-up "So what percentage is it out of
+total credits?" → the eight semester totals read from pp. 6–8 (17, 24, 25, 25, 26, 19, 12, 12),
+summed by the calculator to 160, 1/160 = 0.63%. Getting there needed table captions on every row,
+the full-page second pass and the calculator (the model alone had summed to 150).
+
+A second live example: a mock four-year programme booklet (8 semester tables, research-work
 courses in 4 semesters, **no grand total stated**). Q1 "How many credits does research work carry
 in total?" → 20 (2 + 2 + 6 + 10), cited. Follow-up "So what percentage is it out of total
 credits?" → understood as a complete question, semester totals summed to 125, 20 / 125 = 16%,
@@ -94,12 +103,12 @@ passages in 0.8 s. A single question is an illustration, not a measurement.
 | Answers only from the document, each claim cited; no general-knowledge answers | Done | `app/generation/prompts.py`, `schema.py`, `citations.py` |
 | Conversation memory (last 3 turns) and query planning: follow-ups rewritten, up to 3 searches per question, merged | Done | `app/generation/planner.py`, `DemoService._plan`, `_retrieve` |
 | Reasoning over sources: sums, comparisons, percentages, with working and citations | Done | `app/generation/prompts.py` rule 2 |
-| Second pass when the top passages miss: whole document (≤8k chars), or for long files the full pages of the first passages + neighbours, then best-ranked passages | Done | `DemoService.ask`, `document_passages`, `_pages_to_read` |
+| Second pass when the top passages miss: whole document (≤8k chars), or for long files the full pages of the first passages (best runs of consecutive pages + neighbours), then best-ranked passages | Done | `DemoService.ask`, `document_passages`, `_pages_to_read` |
 | Calculator tool: the model writes named expressions, the app computes them exactly (`ast`, + - * / only) and fills `{name}` into the answer; working shown under the answer | Done | `app/generation/calculator.py`, `ModelAnswer.calculations` |
 | Citation bubble: clicking a footnote number opens the full quoted passage next to it | Done | `web/src/components/CitationBubble.tsx` |
 | Step timings per answer (retrieve / answer / whole-document read / total); rate-limit waits shown apart | Done | `DemoResult`, `web/src/components/Steps.tsx` |
 | Compare all three strategies on one question | Done | `web/src/components/CompareTable.tsx`, `Notebook.tsx` |
-| Table-aware parsing for uploads: ruled PDF tables and Word tables become labelled rows | Done | `app/ingestion/parsers.py` `table_rows` |
+| Table-aware parsing for uploads: ruled PDF tables and Word tables become labelled rows, each prefixed with the table's caption | Done | `app/ingestion/parsers.py` `table_rows(rows, caption)` |
 | OCR for scanned PDF pages and photos (OpenCV clean-up then Tesseract); uploads only | Done | `app/ingestion/ocr.py` |
 | OCR clean-up ablation (CER/WER per step) | Harness done; results TBD (needs phone photos) | `eval/harness/ocr_ablation.py` |
 | Per-source guide: summary (shown in the Guide panel) + 4 LLM-written case-study questions (returned by the API, not shown in the UI since 2026-11-28) | Done | `app/generation/guide.py`, `api/notebook.py` |
@@ -259,8 +268,9 @@ client implements `StructuredClient.generate(prompt) -> ModelAnswer`.
      (downgrading found to partial, or to not_found if nothing is left).
    - If evidence is not `found` and the document has passages the first call did not see, the LLM
      is asked again with `document_passages` (whole document up to 8k chars; for a long document,
-     the full pages of the first passages, ordered by hit count, plus the pages next to the top
-     two, then hybrid-ranked passages). The model's `calculations` (named arithmetic expressions)
+     the full pages of the first passages: consecutive pages grouped into runs, runs ranked by
+     how many first-pass passages they hold, each read with a page either side; then
+     hybrid-ranked passages). The model's `calculations` (named arithmetic expressions)
      are evaluated by `app/generation/calculator.py` and their values filled into the claims
      wherever it wrote `{name}`. The better of the
      two answers is shown (`answered_from`: passages or document; `fallback.seconds`).

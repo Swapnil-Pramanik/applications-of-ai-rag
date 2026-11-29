@@ -79,14 +79,25 @@ def _render_page(page: pymupdf.Page) -> ocr_engine.Image:
     return np.ascontiguousarray(rows[:, : pix.width])
 
 
-def table_rows(rows: list[list[str | None]]) -> str:
-    """A table as one line per row, each cell labelled with its column name."""
+# A short line just above a table ("Semester: II") is taken as its caption.
+CAPTION_MAX_CHARS = 80
+CAPTION_MAX_GAP = 40  # points between the caption's bottom and the table's top
+
+
+def table_rows(rows: list[list[str | None]], caption: str = "") -> str:
+    """A table as one line per row, each cell labelled with its column name.
+
+    With a `caption`, every row starts with it ("Semester: II | ..."), so a
+    row still says which table it belongs to when chunking separates it from
+    the heading.
+    """
     clean = [[" ".join((cell or "").split()) for cell in row] for row in rows if row]
     if not clean:
         return ""
     header, body = clean[0], clean[1:]
+    prefix = f"{' '.join(caption.split())} | " if caption.strip() else ""
     if not body:
-        return " | ".join(header)
+        return prefix + " | ".join(header)
     lines = []
     for row in body:
         cells = [
@@ -95,7 +106,7 @@ def table_rows(rows: list[list[str | None]]) -> str:
             if value
         ]
         if cells:
-            lines.append("; ".join(cells))
+            lines.append(prefix + "; ".join(cells))
     return "\n".join(lines)
 
 
@@ -114,11 +125,21 @@ def _page_text_with_tables(page: Any) -> str:
         return any(x0 <= x <= x1 and y0 <= y <= y1 for x0, y0, x1, y1 in boxes)
 
     items: list[tuple[float, float, str]] = []
+    blocks: list[tuple[float, str]] = []  # (bottom y, text) of text outside tables
     for x0, y0, x1, y1, block_text, _, block_type in page.get_text("blocks", sort=True):
         if block_type == 0 and not inside_a_table((x0 + x1) / 2, (y0 + y1) / 2):
             items.append((y0, x0, block_text.strip()))
+            blocks.append((y1, " ".join(block_text.split())))
     for table, (x0, y0, _, _) in zip(found, boxes, strict=True):
-        items.append((y0, x0, table_rows(table.extract())))
+        above = [
+            (bottom, text)
+            for bottom, text in blocks
+            if bottom <= y0 + 3
+            and y0 - bottom <= CAPTION_MAX_GAP
+            and 0 < len(text) <= CAPTION_MAX_CHARS
+        ]
+        caption = max(above)[1] if above else ""
+        items.append((y0, x0, table_rows(table.extract(), caption)))
     return "\n".join(text for _, _, text in sorted(items) if text)
 
 

@@ -236,20 +236,35 @@ def _as_retrieved(chunk: EmbeddedChunk, score: float = 0.0) -> RetrievedChunk:
 def _pages_to_read(seed: Collection[RetrievedChunk]) -> list[tuple[str, int]]:
     """Pages to send whole, most relevant first.
 
-    Pages holding more of the retrieved passages come first (ties: the better
-    rank first), and the pages either side of the top two follow straight
-    after them, because tables and lists often continue across a page break.
-    A page that only one weak search hit comes last.
+    Retrieved passages often cluster on a few consecutive pages (a semester
+    plan on pages 6-8, say) while stray hits land on single pages elsewhere.
+    So pages are grouped into runs of consecutive pages (a gap of one page is
+    bridged), each run is scored by how many retrieved passages it holds
+    (ties: the better rank first), and runs are read best first: the run's
+    pages, then the page either side of it, because tables and lists continue
+    across page breaks.
     """
     hits: dict[tuple[str, int], list[int]] = {}
     for rank, chunk in enumerate(seed):
         hits.setdefault((chunk.source_filename, chunk.page_number), []).append(rank)
-    ranked = sorted(hits, key=lambda page: (-len(hits[page]), hits[page][0]))
-    order: list[tuple[str, int]] = ranked[:2]
-    for filename, number in ranked[:2]:
-        order += [(filename, number - 1), (filename, number + 1)]
-    order += ranked[2:]
-    return list(dict.fromkeys(order))
+
+    runs: list[list[tuple[str, int]]] = []
+    for page in sorted(hits):
+        last = runs[-1][-1] if runs else None
+        if last is not None and last[0] == page[0] and page[1] - last[1] <= 2:
+            runs[-1] += [(page[0], n) for n in range(last[1] + 1, page[1] + 1)]
+        else:
+            runs.append([page])
+
+    def score(run: list[tuple[str, int]]) -> tuple[int, int]:
+        ranks = [r for page in run for r in hits.get(page, [])]
+        return (-len(ranks), min(ranks))
+
+    order: list[tuple[str, int]] = []
+    for run in sorted(runs, key=score):
+        (filename, first_page), (_, last_page) = run[0], run[-1]
+        order += run + [(filename, first_page - 1), (filename, last_page + 1)]
+    return list(dict.fromkeys(page for page in order if page[1] >= 1))
 
 
 class _Timed:

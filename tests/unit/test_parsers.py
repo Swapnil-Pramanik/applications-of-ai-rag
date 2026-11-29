@@ -164,6 +164,9 @@ def test_table_rows_label_every_cell_with_its_column() -> None:
     assert parsers.table_rows([["Only", "header"]]) == "Only | header"
     # Empty cells are skipped and line breaks inside cells are flattened.
     assert parsers.table_rows([["A", "B"], ["x\ny", None]]) == "A: x y"
+    assert parsers.table_rows([["A", "B"], ["1", "2"]], caption=" Semester:  II ") == (
+        "Semester: II | A: 1; B: 2"
+    )
 
 
 def test_a_ruled_pdf_table_becomes_labelled_rows_in_reading_order(tmp_path: Path) -> None:
@@ -171,7 +174,11 @@ def test_a_ruled_pdf_table_becomes_labelled_rows_in_reading_order(tmp_path: Path
     text = parse_pdf(path, tables=True)[0].text
     lines = text.splitlines()
 
-    assert "Module: III; Topics: Hacks and heuristics; Lecture hours: 6" in lines
+    # The heading just above the table becomes every row's caption.
+    assert (
+        "Course: Applications of AI | Module: III; Topics: Hacks and heuristics; Lecture hours: 6"
+        in lines
+    )
     # Heading before the table, the closing sentence after it, and no loose cells.
     assert lines[0] == "Course: Applications of AI"
     assert lines[-1] == "The project carries 30% of the marks."
