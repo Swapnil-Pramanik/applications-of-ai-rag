@@ -235,6 +235,7 @@ client implements `StructuredClient.generate(prompt) -> ModelAnswer`.
 │   │                          # calibrate, adversarial, ocr_ablation, validate_golden
 │   └── results/               # committed JSON / markdown results
 ├── scripts/fetch_corpus.py    # downloads the 18 benchmark PDFs into data/papers/
+├── report/                   # IEEE-format project report: main.tex (IEEEtran) + compiled main.pdf; `tectonic -X compile report/main.tex`
 ├── tests/
 │   ├── unit/                  # fast, no model downloads, no network
 │   ├── integration/           # real models / corpus; skipped when unavailable

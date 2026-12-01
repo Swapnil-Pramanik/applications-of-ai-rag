@@ -1,0 +1,350 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{fontspec}
+\setmainfont{texgyretermes}[Extension=.otf,UprightFont=*-regular,BoldFont=*-bold,ItalicFont=*-italic,BoldItalicFont=*-bolditalic]
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usepackage[hidelinks]{hyperref}
+
+\begin{document}
+
+\title{Grounded Notebook: Comparing Uninformed, Informed and Reranked Retrieval for Cited Question Answering over User Documents}
+
+\author{
+\IEEEauthorblockN{Swapnil Pramanik}
+\IEEEauthorblockA{\textit{School of Computer Science}\\
+\textit{Engineering and Technology}\\
+Bennett University\\
+Greater Noida, India}
+\and
+\IEEEauthorblockN{Devender Singh Shekhawat}
+\IEEEauthorblockA{\textit{School of Computer Science}\\
+\textit{Engineering and Technology}\\
+Bennett University\\
+Greater Noida, India}
+\and
+\IEEEauthorblockN{Mahatva Varshney}
+\IEEEauthorblockA{\textit{School of Computer Science}\\
+\textit{Engineering and Technology}\\
+Bennett University\\
+Greater Noida, India}
+\and
+\IEEEauthorblockN{Parth Sarthi}
+\IEEEauthorblockA{\textit{School of Computer Science}\\
+\textit{Engineering and Technology}\\
+Bennett University\\
+Greater Noida, India}
+}
+
+\maketitle
+
+\begin{abstract}
+Large language models (LLMs) answer fluently but cannot be trusted to stay within a given document: they mix in outside knowledge and rarely show where a claim came from. We present \emph{Grounded Notebook}, a retrieval-augmented generation (RAG) application in which a user uploads PDFs, Word files, notes or photographed pages and asks questions whose answers must come only from those files, with every claim cited to a file, page and quoted passage. Retrieval is organised as three search strategies that mirror the uninformed/informed distinction of classical AI search: an uninformed lexical ranker (BM25), an informed semantic ranker (BGE embeddings with a FAISS index), and an informed, reranked strategy that fuses both lists with Reciprocal Rank Fusion and rescores them with a cross-encoder. Around the retrievers we add table-aware parsing, OCR for scanned pages, vision-model reading of charts, LLM query planning for follow-up questions, an exact calculator tool, and a whole-document second pass when the first retrieval misses. On a benchmark of 18 machine-learning papers and 60 human-verified questions, Recall@5 is 0.483 for BM25, 0.317 for dense retrieval and 0.567 for the hybrid reranked strategy; multi-hop questions remain the weakest category (Recall@5 $\le$ 0.167). A 600-character chunk with 90-character overlap was selected by a controlled sweep. Nothing in the system is trained or fine-tuned; all models are used as released.
+\end{abstract}
+
+\begin{IEEEkeywords}
+retrieval-augmented generation, BM25, dense retrieval, reciprocal rank fusion, cross-encoder reranking, grounded question answering, OCR
+\end{IEEEkeywords}
+
+%=====================================================================
+\section{Introduction}
+
+Students, teachers and analysts increasingly ask LLMs questions about documents they already hold: a course syllabus, a research paper, a policy booklet. A general-purpose chatbot is a poor fit for this. It may answer from its training data instead of the document, it cannot show the page an answer came from, and long documents exceed what a free-tier model can read in one call. Tools such as Google's NotebookLM address this by restricting answers to user-provided sources.
+
+This project builds a NotebookLM-style system, \emph{Grounded Notebook}, as a vehicle for studying a question from the \emph{Applications of AI} course: \textbf{how much does the choice of search strategy matter, and what does it cost when it fails?} We frame retrieval in the vocabulary of AI search. A \emph{uninformed} strategy ranks passages by surface word overlap with no model of meaning; an \emph{informed} strategy uses a learned embedding as its heuristic of relevance; and an \emph{informed + reranked} strategy adds a second, more expensive evaluator over a fused candidate set.
+
+The contributions of the project are:
+\begin{enumerate}
+\item A complete, document-only question-answering pipeline in which an answer has no field for the model's own knowledge and every claim must cite a retrieved passage;
+\item Three interchangeable retrieval strategies, plus a six-arm ablation and a chunk-size sweep measured on 60 human-verified questions;
+\item Ingestion that handles the cases that broke plain text extraction on real university documents: ruled tables, scanned pages (OpenCV clean-up and Tesseract OCR) and charts (a vision LLM);
+\item Query planning, conversation memory, a whole-document second pass, and an exact calculator so that the model can reason over cited numbers without inventing them;
+\item A web application that reports per-step timings and can run one question through all three strategies side by side.
+\end{enumerate}
+
+%=====================================================================
+\section{Related Work}
+
+\textbf{Lexical retrieval.} BM25 \cite{robertson2009bm25} remains a strong baseline for passage ranking. It scores a document by term frequency, saturated by $k_1$ and normalised for length by $b$, weighted by inverse document frequency.
+
+\textbf{Dense retrieval.} Dense Passage Retrieval (DPR) \cite{karpukhin2020dpr} showed that dual-encoder embeddings can outperform BM25 on open-domain QA. We use the small BGE model \cite{xiao2023bge} and the FAISS library \cite{johnson2019faiss} for exact inner-product search.
+
+\textbf{Fusion and reranking.} Reciprocal Rank Fusion (RRF) \cite{cormack2009rrf} combines ranked lists without calibrating their scores. Cross-encoders trained on MS~MARCO \cite{nogueira2019passage, nguyen2016msmarco} read the query and passage jointly and are a standard second stage over a small candidate set.
+
+\textbf{Retrieval-augmented generation.} REALM \cite{guu2020realm} and RAG \cite{lewis2020rag} condition a generator on retrieved passages. Our system follows the same pattern with a hosted LLM and adds a structured output schema that forces citations.
+
+\textbf{Document image processing.} Tesseract \cite{smith2007tesseract} is a widely used open-source OCR engine; Otsu's method \cite{otsu1979threshold} and adaptive thresholding are classical binarisation steps that we use before it.
+
+%=====================================================================
+\section{System Design}
+
+\subsection{Architecture}
+
+Fig.~\ref{fig:arch} shows the pipeline. A Next.js web client talks JSON over HTTP to a FastAPI service. The service holds the notebook in memory: uploaded sources, their chunks, vectors and per-selection indexes. All layers communicate through two small interfaces: every retriever implements \texttt{retrieve(query, k)} returning ranked chunks, and every LLM client implements \texttt{generate(prompt)} returning a validated answer object.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  node distance=3.2mm,
+  box/.style={draw, rounded corners=2pt, align=center, font=\scriptsize, minimum width=30mm, minimum height=5mm, fill=white},
+  small/.style={draw, rounded corners=2pt, align=center, font=\scriptsize, minimum width=18mm, minimum height=5mm, fill=gray!8},
+  arr/.style={-{Latex[length=1.6mm]}, thin}
+]
+\node[box] (file) {Upload (PDF / DOCX / TXT / image)};
+\node[box, below=of file] (parse) {Parse: text, tables, OCR, figures};
+\node[box, below=of parse] (chunk) {Chunk 600 / 90 chars};
+\node[box, below=of chunk] (index) {Embed (BGE) $\rightarrow$ FAISS + BM25};
+\node[box, below=5mm of index] (plan) {Planner: rewrite + 1--3 searches};
+\node[small, below=4mm of plan] (s2) {Informed\\Dense};
+\node[small, left=2mm of s2] (s1) {Uninformed\\BM25};
+\node[small, right=2mm of s2] (s3) {Reranked\\RRF + CE};
+\node[box, below=4mm of s2] (llm) {LLM answer from top passages};
+\node[box, below=of llm] (check) {Citation check + calculator};
+\node[box, right=4mm of check, minimum width=16mm, fill=gray!8] (fb) {Whole-doc\\2nd pass};
+\node[box, below=of check] (out) {Cited answer (file, page, quote)};
+\node[font=\scriptsize, left=2mm of plan] (q) {Question};
+\draw[arr] (file) -- (parse);
+\draw[arr] (parse) -- (chunk);
+\draw[arr] (chunk) -- (index);
+\draw[arr] (index) -- (plan);
+\draw[arr] (q) -- (plan);
+\draw[arr] (plan) -- (s1);
+\draw[arr] (plan) -- (s2);
+\draw[arr] (plan) -- (s3);
+\draw[arr] (s1) -- (llm);
+\draw[arr] (s2) -- (llm);
+\draw[arr] (s3) -- (llm);
+\draw[arr] (llm) -- (check);
+\draw[arr] (check) -- node[font=\tiny, above]{miss} (fb);
+\draw[arr] (fb) |- (out);
+\draw[arr] (check) -- node[font=\tiny, right]{found} (out);
+\end{tikzpicture}
+\caption{Grounded Notebook pipeline. Ingestion (top) runs once per upload; the chosen strategy (middle) runs every planned search; a miss triggers a larger second LLM call.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Ingestion}
+
+\textbf{Parsing.} PDFs are read with PyMuPDF, Word files with python-docx. Testing on the owner's 508-page B.Tech.\ syllabus booklet showed that plain extraction reads tables cell by cell, so values lose their column headings. Uploaded files are therefore parsed with table detection: each ruled table row becomes one line of the form \texttt{column: value; column: value}, and a short caption found just above the table is repeated on every row, so a row still identifies its table after chunking separates it from the heading.
+
+\textbf{OCR.} Pages with no text layer and photographs are cleaned with OpenCV (grayscale conversion, upscaling, median denoising, adaptive or Otsu binarisation, projection-profile deskew) and passed to Tesseract.
+
+\textbf{Figures.} A text layer says nothing about a chart. Uploads locate embedded pictures and clusters of vector drawings, skip logos, page scans and real tables, and send up to 15 figures per file to a vision LLM (Qwen on Groq). It returns a typed JSON reading (chart type, title, axes, every series and point). Values printed on the chart are copied; values estimated from an axis are marked $\approx$. Each reading becomes a passage such as ``Figure on page 2 (line chart): \dots'' that is indexed and cited like text.
+
+\textbf{Chunking and indexing.} Pages are split by a recursive character splitter into 600-character chunks with 90-character overlap (Section~\ref{sec:sweep}). Chunks are embedded with \texttt{BAAI/bge-small-en-v1.5} (384 dimensions, normalised) into a FAISS \texttt{IndexFlatIP}, and tokenised for BM25. Indexes are built per selection of sources, so the user decides which files an answer may draw on.
+
+\subsection{Retrieval Strategies}
+
+\textbf{Uninformed: BM25.} For query $q$ and passage $D$,
+\begin{equation}
+\mathrm{BM25}(q,D)=\sum_{t\in q}\mathrm{IDF}(t)\,\frac{f(t,D)\,(k_1+1)}{f(t,D)+k_1\left(1-b+b\frac{|D|}{\mathrm{avgdl}}\right)},
+\end{equation}
+where $f(t,D)$ is the frequency of term $t$ in $D$. It needs no model and knows nothing about meaning: a paraphrase scores zero.
+
+\textbf{Informed: dense retrieval.} Query and passages are embedded by the same encoder $E$, and passages are ranked by cosine similarity, computed as an inner product of normalised vectors:
+\begin{equation}
+s(q,D)=\frac{E(q)\cdot E(D)}{\lVert E(q)\rVert\,\lVert E(D)\rVert}.
+\end{equation}
+The embedding acts as a learned heuristic of relevance.
+
+\textbf{Informed + reranked (default).} The top $k_c=20$ passages from each retriever are fused by RRF,
+\begin{equation}
+\mathrm{RRF}(D)=\sum_{r\in\{\mathrm{dense},\,\mathrm{BM25}\}}\frac{1}{k+\mathrm{rank}_r(D)},\qquad k=60,
+\end{equation}
+and the fused list is rescored by the cross-encoder \texttt{ms-marco-MiniLM-L-6-v2}, which reads question and passage together. The top 5 are kept. The cross-encoder is too slow to run over a whole corpus, which is why it is applied only to the fused candidates.
+
+\subsection{Query Planning and Conversation}
+
+Before retrieval, a small LLM call receives the question and the last three exchanges and returns a self-contained question (so ``so what percentage is that?'' becomes a complete question) and one to three search queries, one per fact the answer needs. The strategy runs every search; the lists are merged round-robin without duplicates, up to 8 passages. The plan is cached per question and history, so comparing strategies does not re-plan.
+
+\subsection{Grounded Generation}
+
+The LLM (\texttt{gpt-oss-120b} on Groq; Gemini as a fallback provider) receives numbered passages and must return a JSON object with an evidence label (\emph{found}, \emph{partial}, \emph{not\_found}), a list of claims, each with the passage numbers it rests on, and any missing information. The schema has no field for general knowledge. After generation, every cited number is mapped back to a real passage (file, page, quote up to 800 characters); claims without a valid citation are removed and the evidence label is downgraded.
+
+\textbf{Calculator.} Asked for a total of eight semester credit values, the LLM summed them to 150 instead of 160. The model now writes named arithmetic expressions over cited numbers; the application evaluates them exactly by walking a Python \texttt{ast} that permits only numbers, earlier names and $+,-,\times,\div$, and fills the results into the answer with the working shown.
+
+\textbf{Second pass (small-to-big).} If the first answer is \emph{partial} or \emph{not\_found}, the LLM is asked again with the whole document when it fits within 8,000 characters. For longer documents it receives the full pages around the first passages: consecutive pages are grouped into runs, ranked by how many first-pass passages they contain, and read with one neighbouring page on each side (tables cross page breaks), followed by the best hybrid-ranked passages in reading order. A weak strategy therefore still reaches an answer, but pays for a second, larger LLM call; this makes the strategy comparison visible as \emph{time}.
+
+\textbf{Answer charts.} An answer may include a bar, line or pie chart. It is drawn only if every number in it appears in the cited passages or in the calculator's results; otherwise it is shown as a table.
+
+\subsection{Implementation}
+
+The backend is Python 3.11 (sentence-transformers, faiss-cpu, rank-bm25, PyMuPDF, OpenCV, pytesseract, FastAPI). The frontend is Next.js~16 with React~19 and Tailwind~CSS~4. Each reply shows step timings (plan, retrieve, answer, second pass); rate-limit waits are reported separately and excluded. A \emph{Compare} mode runs one question through all three strategies. The code base has more than 300 automated tests and continuous integration running linting, type checks and tests.
+
+%=====================================================================
+\section{Experimental Setup}
+
+\subsection{Benchmark}
+
+The benchmark corpus is 18 well-known machine-learning papers downloaded from arXiv (e.g.\ Transformer \cite{vaswani2017attention}, BERT, GPT-3, ResNet, ViT, YOLO, GAN, DDPM, Adam, LoRA, DPR, REALM, RAG, FAISS, XGBoost, DQN, PPO). These papers are \emph{not} training data: they are only the test collection. The golden set has 60 questions, each verified by a human against the PDF, with one or more relevant spans given as (file, page, verbatim quote). Table~\ref{tab:types} shows the question types.
+
+\begin{table}[t]
+\caption{Golden-set question types}
+\label{tab:types}
+\centering
+\begin{tabular}{lrl}
+\toprule
+Type & $n$ & What it tests \\
+\midrule
+Factual & 17 & A single stated fact \\
+Numeric & 19 & A reported number or setting \\
+Comparative & 12 & Two values or methods compared \\
+Multi-hop & 12 & Facts from two separate places \\
+\midrule
+Total & 60 & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Metrics}
+
+A retrieved passage is relevant if it contains a verified answer span. Recall@$k$ is the fraction of questions with a relevant passage in the top $k$ (for multi-hop questions marked \emph{all}, every span must be covered). MRR@10 averages $1/\mathrm{rank}$ of the first relevant passage, and nDCG@10 rewards relevant passages near the top. Recall@5 is the selection metric because the top 5 passages are what the generator sees.
+
+\subsection{Chunking Sweep}
+\label{sec:sweep}
+
+With the strategy fixed at hybrid + rerank, chunk size was varied at a constant 15\% overlap, and then overlap was varied at the best size (Table~\ref{tab:sweep}). A 600-character chunk with 90-character overlap gave the best Recall@5 (tied with 1000/150) and the best nDCG@10, and was selected.
+
+\begin{table}[t]
+\caption{Chunk size and overlap sweep (hybrid + rerank, 60 questions)}
+\label{tab:sweep}
+\centering
+\begin{tabular}{rrrccc}
+\toprule
+Size & Overlap & Chunks & R@1 & R@5 & nDCG@10 \\
+\midrule
+400 & 60 & 3423 & 0.250 & 0.433 & 0.454 \\
+\textbf{600} & \textbf{90} & 2277 & \textbf{0.317} & \textbf{0.567} & \textbf{0.539} \\
+1000 & 150 & 1446 & 0.250 & 0.567 & 0.487 \\
+1500 & 225 & 1002 & 0.167 & 0.450 & 0.434 \\
+\midrule
+600 & 0 & 2137 & 0.250 & 0.417 & 0.437 \\
+600 & 180 & 2697 & 0.300 & 0.517 & 0.499 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%=====================================================================
+\section{Results and Discussion}
+
+\subsection{Retrieval Ablation}
+
+Table~\ref{tab:ablation} reports all six retriever arms at 600/90; the three used in the application are marked. Fig.~\ref{fig:r5} plots Recall@5.
+
+\begin{table*}[t]
+\caption{Retrieval ablation on 60 human-verified questions (chunk 600, overlap 90). Bold rows are the three application strategies.}
+\label{tab:ablation}
+\centering
+\begin{tabular}{llcccccc}
+\toprule
+Retriever & Category & R@1 & R@5 & R@10 & MRR@10 & nDCG@10 & Multi-hop R@5 \\
+\midrule
+\textbf{Sparse (BM25)} & Uninformed & 0.250 & \textbf{0.483} & 0.600 & 0.351 & 0.455 & 0.083 \\
+\textbf{Dense (BGE + FAISS)} & Informed & 0.150 & \textbf{0.317} & 0.417 & 0.228 & 0.315 & 0.000 \\
+Hybrid RRF & -- & 0.167 & 0.450 & 0.583 & 0.290 & 0.408 & 0.083 \\
+Dense + rerank & -- & 0.300 & 0.467 & 0.517 & 0.364 & 0.463 & 0.083 \\
+Sparse + rerank & -- & 0.317 & 0.567 & 0.683 & 0.416 & 0.523 & 0.167 \\
+\textbf{Hybrid + rerank} & Informed + reranked & 0.317 & \textbf{0.567} & 0.650 & 0.416 & \textbf{0.539} & 0.167 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  xbar, width=0.88\columnwidth, height=50mm,
+  xmin=0, xmax=0.7, bar width=6pt,
+  xlabel={Recall@5}, xlabel style={font=\scriptsize},
+  symbolic y coords={Dense,Hybrid RRF,Dense+rerank,BM25,Sparse+rerank,Hybrid+rerank},
+  ytick=data, y tick label style={font=\scriptsize},
+  x tick label style={font=\scriptsize},
+  nodes near coords, nodes near coords style={font=\tiny, /pgf/number format/fixed, /pgf/number format/precision=3},
+  enlarge y limits=0.12,
+  fill=gray!45, draw=black,
+]
+\addplot[fill=gray!45, draw=black] coordinates {(0.317,Dense) (0.450,Hybrid RRF) (0.467,Dense+rerank) (0.483,BM25) (0.567,Sparse+rerank) (0.567,Hybrid+rerank)};
+\end{axis}
+\end{tikzpicture}
+\caption{Recall@5 of the six retriever arms.}
+\label{fig:r5}
+\end{figure}
+
+Three findings stand out.
+
+\textbf{Reranking gives the largest gain.} Adding the cross-encoder lifts every arm it is applied to; hybrid + rerank has the best Recall@5 (0.567) and nDCG@10 (0.539) and roughly doubles R@1 over plain hybrid fusion (0.317 vs.\ 0.167).
+
+\textbf{The uninformed strategy beats the informed one on this benchmark} (Recall@5 0.483 vs.\ 0.317). The benchmark questions reuse the papers' exact terms: model names, hyper-parameter values, dataset names. Literal matching is strongest there, while a small 384-dimensional embedding blurs fine distinctions between numbers and names. We do not claim that BM25 is better in general: on paraphrased questions semantic search does better, as in the live GAN example below.
+
+\textbf{Multi-hop questions are the weak spot.} Their Recall@5 is at most 0.167 because both facts must appear in the same top 5. Per type, hybrid + rerank reaches 0.737 (numeric), 0.647 (factual), 0.583 (comparative) and only 0.167 (multi-hop). Query planning (one search per needed fact) and the whole-document second pass are the system's answer to this; their effect on the benchmark has not yet been measured.
+
+\subsection{Live Case Studies}
+
+These are single illustrations, not measurements.
+
+\textbf{Syllabus booklet.} On a real 508-page B.Tech.\ CSE syllabus booklet (ruled tables on 278 pages), the question ``How many credits does research work carry?'' was answered as 1 credit (Undergraduate Research, CSET306), cited. The follow-up ``So what percentage is it out of total credits?'' was rewritten by the planner into a complete question; the answer read the eight semester totals (17, 24, 25, 25, 26, 19, 12, 12) from pages 6--8, the calculator summed them to 160, and the answer gave $1/160 = 0.63\%$. Reaching this required table captions on every row, the full-page second pass and the calculator; the LLM alone had summed the totals to 150.
+
+\textbf{Paraphrased question.} On the GAN paper, ``When generated samples become indistinguishable from real data, what does the discriminator output?'' was missed by BM25 in its top 5 and answered after the whole-document read (1.6\,s); semantic search and hybrid + rerank answered from their passages in 0.8\,s.
+
+\textbf{Charts.} On a two-panel figure from one of our own papers with no printed values, the redrawn recall and precision curves matched the figure to within about 0.005, except two precision estimates that were about 0.015 low and were marked as estimates.
+
+%=====================================================================
+\section{Limitations and Future Work}
+
+\begin{itemize}
+\item \textbf{End-to-end accuracy is not yet measured.} The numbers above are retrieval-only. A hand-graded check of answer and citation correctness on about 20 questions, and an end-to-end timing benchmark over all 60 (about 200 rate-limited LLM calls), are planned; results are TBD.
+\item \textbf{Free-tier limits.} Groq's free tier allows 8,000 tokens per minute and 200,000 per day; a question costs 4--8k tokens, so about 25--40 questions a day. The second pass is capped at 8,000 characters for the same reason, so a calculation over values scattered across many pages can still miss some.
+\item \textbf{Unruled tables} are not detected as tables, and very small documents (1--2 passages) give BM25 zero IDF, so keyword search returns nothing.
+\item \textbf{OCR clean-up ablation.} The harness measuring character and word error rate per OpenCV step is complete; it awaits a set of real phone photographs with typed transcripts. On clean digital renders Tesseract alone already reads about 98\% of words, so any gain must come from real photographs.
+\item \textbf{Abstention.} An earlier version refused low-confidence questions using a calibrated score threshold. The 40-question adversarial set used to calibrate it is not yet fully human-verified, so no abstention rate is reported.
+\end{itemize}
+
+%=====================================================================
+\section{Conclusion}
+
+Grounded Notebook shows that a useful, citation-backed document assistant can be assembled from off-the-shelf components without any training, and that the choice of retrieval strategy matters measurably. On a 60-question verified benchmark, an informed and reranked strategy (BM25 and dense retrieval fused by RRF, rescored by a cross-encoder) retrieved the answer in its top 5 for 57\% of questions, against 48\% for BM25 alone and 32\% for dense retrieval alone. The most important engineering lessons came from real documents rather than the benchmark: tables, scanned pages, charts and simple arithmetic each produced wrong answers until they were handled explicitly. Because answers may only come from retrieved passages, a weaker strategy costs time rather than correctness, and the application makes that cost visible.
+
+\section*{Acknowledgment}
+
+The authors thank the School of Computer Science Engineering and Technology, Bennett University, for the \emph{Applications of AI} course in which this project was carried out.
+
+%=====================================================================
+\begin{thebibliography}{00}
+
+\bibitem{robertson2009bm25} S. Robertson and H. Zaragoza, ``The probabilistic relevance framework: BM25 and beyond,'' \textit{Foundations and Trends in Information Retrieval}, vol.~3, no.~4, pp.~333--389, 2009.
+
+\bibitem{karpukhin2020dpr} V. Karpukhin \textit{et al.}, ``Dense passage retrieval for open-domain question answering,'' in \textit{Proc. EMNLP}, 2020, pp.~6769--6781.
+
+\bibitem{xiao2023bge} S. Xiao, Z. Liu, P. Zhang, and N. Muennighoff, ``C-Pack: Packaged resources to advance general Chinese embedding,'' arXiv:2309.07597, 2023.
+
+\bibitem{johnson2019faiss} J. Johnson, M. Douze, and H. J\'egou, ``Billion-scale similarity search with GPUs,'' \textit{IEEE Trans. Big Data}, vol.~7, no.~3, pp.~535--547, 2021.
+
+\bibitem{cormack2009rrf} G. V. Cormack, C. L. A. Clarke, and S. B\"uttcher, ``Reciprocal rank fusion outperforms Condorcet and individual rank learning methods,'' in \textit{Proc. ACM SIGIR}, 2009, pp.~758--759.
+
+\bibitem{nogueira2019passage} R. Nogueira and K. Cho, ``Passage re-ranking with BERT,'' arXiv:1901.04085, 2019.
+
+\bibitem{nguyen2016msmarco} T. Nguyen \textit{et al.}, ``MS MARCO: A human generated machine reading comprehension dataset,'' in \textit{Proc. CoCo@NIPS}, 2016.
+
+\bibitem{guu2020realm} K. Guu, K. Lee, Z. Tung, P. Pasupat, and M.-W. Chang, ``REALM: Retrieval-augmented language model pre-training,'' in \textit{Proc. ICML}, 2020, pp.~3929--3938.
+
+\bibitem{lewis2020rag} P. Lewis \textit{et al.}, ``Retrieval-augmented generation for knowledge-intensive NLP tasks,'' in \textit{Proc. NeurIPS}, 2020, pp.~9459--9474.
+
+\bibitem{smith2007tesseract} R. Smith, ``An overview of the Tesseract OCR engine,'' in \textit{Proc. ICDAR}, 2007, pp.~629--633.
+
+\bibitem{otsu1979threshold} N. Otsu, ``A threshold selection method from gray-level histograms,'' \textit{IEEE Trans. Syst., Man, Cybern.}, vol.~9, no.~1, pp.~62--66, 1979.
+
+\bibitem{vaswani2017attention} A. Vaswani \textit{et al.}, ``Attention is all you need,'' in \textit{Proc. NeurIPS}, 2017, pp.~5998--6008.
+
+\end{thebibliography}
+
+\end{document}
